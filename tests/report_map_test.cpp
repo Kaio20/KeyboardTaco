@@ -1,0 +1,58 @@
+#include "keyboard_taco/report_map.hpp"
+#include <cassert>
+#include <iostream>
+
+using namespace keyboard_taco;
+static bool held(const Bitmap& b,unsigned u) { return (b[u/64]>>(u%64))&1; }
+int main() {
+    // Canonical 8-byte keyboard input: modifier bits, padding, six-key array.
+    const std::uint8_t boot[]={
+        0x05,0x01,0x09,0x06,0xa1,0x01,
+        0x05,0x07,0x19,0xe0,0x29,0xe7,0x15,0x00,0x25,0x01,
+        0x75,0x01,0x95,0x08,0x81,0x02,
+        0x75,0x08,0x95,0x01,0x81,0x01,
+        0x05,0x08,0x19,0x01,0x29,0x05,0x75,0x01,0x95,0x05,0x91,0x02,
+        0x75,0x03,0x95,0x01,0x91,0x01,
+        0x05,0x07,0x19,0x00,0x29,0x65,0x15,0x00,0x25,0x65,
+        0x75,0x08,0x95,0x06,0x81,0x00,0xc0
+    };
+    ReportMap map;
+    assert(map.parse(boot,sizeof boot));
+    assert(!map.usesReportIds()&&map.hasKeyboard(0)&&map.inputBytes(0)==8);
+    Bitmap bits{};
+    const std::uint8_t payload[]={2,0,4,0x2c,5,0,0,0};
+    assert(map.decode(0,payload,sizeof payload,bits));
+    assert(held(bits,0xe1)&&held(bits,4)&&held(bits,5)&&held(bits,0x2c));
+    const auto saved=bits;
+    const std::uint8_t rollover[]={0,0,1,1,1,1,1,1};
+    assert(!map.decode(0,rollover,sizeof rollover,bits)&&bits==saved);
+    assert(!map.decode(0,payload,7,bits));
+    assert(!map.parse(boot,sizeof boot-1)); // collection not closed
+
+    // Report 3 is a keyboard bitmap with padding and modifiers.
+    // Report 4 is consumer input; it must not be interpreted as keyboard.
+    const std::uint8_t numbered[]={
+        0x05,0x01,0x09,0x06,0xa1,0x01,0x85,0x03,
+        0x05,0x07,0x19,0x04,0x29,0x0b,0x15,0x00,0x25,0x01,
+        0x75,0x01,0x95,0x08,0x81,0x02,
+        0x75,0x04,0x95,0x01,0x81,0x01,
+        0x19,0xe4,0x29,0xe7,0x75,0x01,0x95,0x04,0x81,0x02,0xc0,
+        0x05,0x0c,0x09,0x01,0xa1,0x01,0x85,0x04,0x09,0xe9,
+        0x75,0x01,0x95,0x01,0x81,0x02,0xc0
+    };
+    assert(map.parse(numbered,sizeof numbered));
+    assert(map.usesReportIds()&&map.inputBytes(3)==2);
+    assert(map.hasKeyboard(3)&&!map.hasKeyboard(4));
+    assert(map.keyboardIds()==std::vector<std::uint8_t>{3});
+    const std::uint8_t nkro[]={0x81,0x40}; // A, H, right Alt
+    assert(map.decode(3,nkro,sizeof nkro,bits));
+    assert(held(bits,4)&&held(bits,0x0b)&&held(bits,0xe6));
+    assert(!map.decode(4,nkro,1,bits));
+    const std::uint8_t wrong_prefix[]={3,0x81,0x40};
+    assert(!map.decode(3,wrong_prefix,3,bits));
+    const std::uint8_t malformed[]={0x75,0x08,0x96,0xff,0xff,0x81,0x02};
+    assert(!map.parse(malformed,sizeof malformed));
+    const std::uint8_t short_item[]={0x05};
+    assert(!map.parse(short_item,sizeof short_item));
+    std::cout<<"OK: HID Report Map, numbered/unnumbered, array/NKRO, modifier, padding, rollover, bounds.\n";
+}

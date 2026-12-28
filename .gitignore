@@ -1,0 +1,5 @@
+keyboard-taco-test
+probe/*.elf
+probe/*.nro
+probe/*.nacp
+probe/*.map
