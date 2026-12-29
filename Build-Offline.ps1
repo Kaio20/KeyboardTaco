@@ -44,6 +44,7 @@ $env:KT_BUILD_ATMOSPHERE = $atmosphere
 $env:KT_BUILD_LIBNX = $libnx
 $env:KT_BUILD_CLASSIC_LIBNX = $ClassicLibnx
 $env:KT_BUILD_PROBE = Join-Path $PSScriptRoot 'probe'
+$env:KT_BUILD_PAYLOAD = (Resolve-Path -LiteralPath $OutputDirectory).Path
 $env:KT_BUILD_JOBS = $Jobs
 & $Bash --noprofile --norc -lc @'
 set -e
@@ -52,12 +53,13 @@ export DEVKITPRO="$(unix_path "$KT_BUILD_SDK")"
 export DEVKITA64="$(unix_path "$KT_BUILD_A64")"
 export PATH="$DEVKITA64/bin:$DEVKITPRO/tools/bin:/usr/bin:/bin"
 make -C "$(unix_path "$KT_BUILD_LIBNX")" -j "$KT_BUILD_JOBS" install
-make -C "$(unix_path "$KT_BUILD_PROBE")" -B classic LIBNX="$(unix_path "$KT_BUILD_CLASSIC_LIBNX")"
-make -C "$(unix_path "$KT_BUILD_ATMOSPHERE")/stratosphere/ams_mitm" -j "$KT_BUILD_JOBS" ATMOSPHERE_GIT_REVISION=k380-hci ATMOSPHERE_GIT_HASH=4e3f37038d9e82dd
+atmosphere="$(unix_path "$KT_BUILD_ATMOSPHERE")"
+payload="$(unix_path "$KT_BUILD_PAYLOAD")"
+make -C "$atmosphere/stratosphere/ams_mitm" -j "$KT_BUILD_JOBS" ATMOSPHERE_GIT_REVISION=k380-hci ATMOSPHERE_GIT_HASH=4e3f37038d9e82dd
+cp "$atmosphere/stratosphere/ams_mitm/out/nintendo_nx_arm64_armv8a/release/ams_mitm.kip" "$payload/k380-hci.kip"
+make -C "$(unix_path "$KT_BUILD_PROBE")" -B classic LIBNX="$(unix_path "$KT_BUILD_CLASSIC_LIBNX")" HCI_KIP="$payload/k380-hci.kip"
 '@
 if ($LASTEXITCODE) { throw "Offline build failed with exit code $LASTEXITCODE. Build files are in $work." }
 
-$kip = Join-Path $atmosphere 'stratosphere/ams_mitm/out/nintendo_nx_arm64_armv8a/release/ams_mitm.kip'
-Copy-Item -LiteralPath $kip -Destination (Join-Path $OutputDirectory 'k380-hci.kip')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'probe/KeyboardTacoClassic.nro') -Destination $OutputDirectory
 Write-Host "Built KeyboardTaco Classic and the HCI module in $OutputDirectory"

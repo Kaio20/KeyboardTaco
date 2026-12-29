@@ -9,7 +9,11 @@ KeyboardTaco Classic connects a Logitech K380 (model **Y-R0056**, Bluetooth Clas
 - **MissionControl 0.16.2**. If it is missing, download the official ZIP and pass it to the installer. [MissionControl 0.16.2](https://github.com/ndeadly/MissionControl/releases/tag/v0.16.2)
 - A PC with Windows 11 and an SD card reader. Bluetooth on the PC is useful for finding the address the first time.
 
-The supported model is printed on the back of the keyboard. The Pebble Keys 2 K380s uses Bluetooth LE and needs a different input path. Use these versions when preparing the emuMMC and bootloader.
+The supported model is printed on the back of the keyboard. Use these versions when preparing the emuMMC and bootloader.
+
+## Bluetooth Low Energy on Nintendo Switch (first generation)
+
+KeyboardTaco's first-generation Switch setup supports **Bluetooth Classic HID keyboards**. Bluetooth Low Energy (BLE) keyboards, including Logitech's **Pebble Keys 2 K380s**, are unsupported by this release. The Switch has Bluetooth 4.1 and libnx exposes BLE APIs for homebrew. [Nintendo Switch specifications](https://www.nintendo.com/en-ca/gaming-systems/switch/tech-specs/) · [libnx BLE API](https://switchbrew.github.io/libnx/btdev_8h.html) · [Logitech K380s specifications](https://support.logi.com/hc/en-001/articles/16170852473751-Specification-Pebble-Keys-2-K380s)
 
 ## Find the keyboard's Bluetooth MAC address on Windows 11
 
@@ -46,9 +50,17 @@ Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters\Device
 
 Keep the Windows pairing on its current Easy-Switch slot. Pick a different slot for the Switch. After getting the address, the keyboard connects directly to the Switch and no PC is needed while you type.
 
-## Install on the SD card
+## Set up from the Switch
 
-1. Shut down the Switch and mount its SD card on the PC. Extract `KeyboardTaco-v0.4.0.zip`. Open PowerShell in the extracted folder. If Windows blocks the downloaded script, verify the ZIP against `SHA256SUMS.txt` and run `Unblock-File -LiteralPath .\Install-KeyboardTaco.ps1`.
+1. Extract the release ZIP and copy `payload/KeyboardTacoClassic.nro` to `/switch/KeyboardTaco/` on the SD card. The NRO includes the HCI module.
+2. If the card already has MissionControl 0.16.2, launch KeyboardTaco Classic in emuMMC. Otherwise, extract the official MissionControl 0.16.2 ZIP into `/switch/KeyboardTaco/missioncontrol/`, so its `atmosphere/` and `config/` folders are inside that directory. Setup can install verified files from this local copy. Use the Windows installer to update or replace a conflicting MissionControl installation.
+3. The first launch opens **KeyboardTaco setup** when the address or HCI service is missing. **L** opens the same screen later. Press **Y** to type and save the K380 address with the on-screen keyboard.
+4. Verify the Hekate profile shown and press **A** to install pending files. Setup chooses **Atmosphere emuMMC** when it is eligible, or the only eligible entry with `emummcforce=1`. If the choice is ambiguous, use the Windows installer with `-Profile`.
+5. Reboot into the profile shown and return to KeyboardTaco. Hekate loads the KIP at boot. Setup backs up any replaced files to `/KeyboardTaco-backups/`.
+
+## Install from Windows
+
+1. Shut down the Switch and mount its SD card on the PC. Extract `KeyboardTaco-v0.4.1.zip`. Open PowerShell in the extracted folder. If Windows blocks the downloaded script, verify the ZIP against `SHA256SUMS.txt` and run `Unblock-File -LiteralPath .\Install-KeyboardTaco.ps1`.
 2. Replace the example drive and address and run the installer. Add `-WhatIf` to validate the prerequisites and preview the changes.
 
    ```powershell
@@ -69,24 +81,24 @@ Keep the Windows pairing on its current Easy-Switch slot. Pick a different slot 
 
 The HCI module reads `address.txt` at boot. Reboot into emuMMC after changing it. If the test says the K380 input service is unavailable, check your Hekate boot entry and look for the v7 startup marker in `/atmosphere/k380-pairing.log`. App logs are in `/switch/KeyboardTaco/classic-probe.log`. The app log may include the Bluetooth address. The direct input test keeps typed text in memory and writes report and key counts to the log.
 
-KeyboardTaco supplies K380 input to its own app and exposes the local `ktaco:in` service for compatible homebrew. The Switch HOME menu and games do not gain system-wide keyboard input through this release.
+KeyboardTaco supplies K380 input to its own app and to homebrew that connects to the local `ktaco:in` service. See the [integration guide](INTEGRATION.md) for session handling, version negotiation and integration with existing input.
 
 ## Roll back
 
-To disable the module, shut down the Switch and remove `kip1=switch/KeyboardTaco/k380-hci.kip` from the selected Hekate entry. If you also want to undo the installation, open the timestamped backup shown by the installer. Copy the backed-up files to their matching paths on the card and remove the files listed in `new-files.txt`. Keep any logs you want to inspect. If you changed your Hekate INI after installation, remove the KIP line manually to keep those edits.
+To disable the module, shut down the Switch and remove `kip1=switch/KeyboardTaco/k380-hci.kip` from the selected Hekate entry. For a Windows installation, open the timestamped backup shown by the installer, restore the backed-up files to their matching paths and remove the files listed in `new-files.txt`. For on-console setup, the backup contains the prior versions of any replaced `hekate_ipl.ini`, `k380-hci.kip` or `address.txt`. Keep any logs you want to inspect. If you changed your Hekate INI after installation, remove the KIP line manually to keep those edits.
 
 ## Build offline on Windows
 
 Prepare the dependencies once, then disconnect from the network and build from local files:
 
-- Keep a copy of the v0.4.0 project source and `KeyboardTaco-offline-sources-v0.4.0.zip`. The ZIP contains pristine Atmosphere 1.12.2 and libnx source archives and the historical UART sources required by the port. [Atmosphere source](https://github.com/Atmosphere-NX/Atmosphere/tree/1.12.2), [pinned libnx source](https://github.com/switchbrew/libnx/tree/b156b4774fb2df7b93402169509266da7547fc4c), [UART source](https://git.niklascfw.de/OmniNX/Atmosphere/tree/c9dd93687bbc2838150c0d965d8ada3c5cfea0c1/stratosphere/ams_mitm/source/uart_mitm)
+- Keep a copy of the v0.4.1 project source and `KeyboardTaco-offline-sources-v0.4.1.zip`. The ZIP contains pristine Atmosphere 1.12.2 and libnx source archives and the historical UART sources required by the port. [Atmosphere source](https://github.com/Atmosphere-NX/Atmosphere/tree/1.12.2), [pinned libnx source](https://github.com/switchbrew/libnx/tree/b156b4774fb2df7b93402169509266da7547fc4c), [UART source](https://git.niklascfw.de/OmniNX/Atmosphere/tree/c9dd93687bbc2838150c0d965d8ada3c5cfea0c1/stratosphere/ams_mitm/source/uart_mitm)
 - Install devkitPro's Windows MSYS2 environment with GNU Make, Python 3, `switch-dev`, `switch-glm` and `switch-libjpeg-turbo`. The NRO was built with **libnx 4.12.0**. Keep this libnx installation locally and pass its directory with `-ClassicLibnx` if it is separate. The script builds the older, pinned libnx revision for the KIP in an isolated workspace. [devkitPro setup](https://devkitpro.org/wiki/Getting_Started)
 - Use a project and toolchain path without spaces, as required by the upstream Makefiles. The toolchain is installed separately.
 
 Run from the project source directory. Use `-DevkitPro` and `-Bash` if your installation uses a different path.
 
 ```powershell
-.\Build-Offline.ps1 -SourceBundle 'C:\Downloads\KeyboardTaco-offline-sources-v0.4.0.zip'
+.\Build-Offline.ps1 -SourceBundle 'C:\Downloads\KeyboardTaco-offline-sources-v0.4.1.zip'
 ```
 
 Both binaries are written to `build/release/payload/`. To install your local build, run the installer from the source directory with `-PayloadDirectory .\build\release\payload`. The build script executes against local files and does not fetch dependencies.

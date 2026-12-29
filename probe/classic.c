@@ -7,9 +7,10 @@
 #include <sys/stat.h>
 #include "keyboard_taco/k380_address.h"
 #include "keyboard_taco/k380_text.h"
+#include "setup.h"
 
 #define DIRECTORY "sdmc:/switch/KeyboardTaco"
-#define VERSION "0.4.0"
+#define VERSION "0.4.1"
 #define NS_PER_SECOND 1000000000ULL
 
 static BtdrvAddress k380_address;
@@ -17,6 +18,7 @@ static BtdrvAddress target;
 static BtdrvAddress driver_target;
 static bool k380_configured;
 static bool target_selected;
+static bool setup_reboot_pending;
 static char target_name[64]="No keyboard selected";
 static FILE *logfile;
 static PadState pad;
@@ -89,7 +91,7 @@ static bool ensure_driver(void) {
     result("btdrvInitialize",rc);
     driver_available=R_SUCCEEDED(rc);
     if (!driver_available)
-        status(CONSOLE_RED,"Bluetooth-Treibersitzung konnte nicht geoeffnet werden (0x%08lX).",(unsigned long)rc);
+        status(CONSOLE_RED,"Could not open the Bluetooth driver (0x%08lX).",(unsigned long)rc);
     return driver_available;
 }
 
@@ -911,11 +913,99 @@ static void test_keys(void) {
     else test_system_keys();
 }
 
+static bool hci_available(void) {
+    Service service={0};
+    if (R_FAILED(open_input_port(&service))) return false;
+    serviceClose(&service);
+    return true;
+}
+
+static void edit_keyboard_address(void) {
+    SwkbdConfig keyboard;
+    const Result created=swkbdCreate(&keyboard,0);
+    if (R_FAILED(created)) {
+        status(CONSOLE_RED,"Could not open the on-screen keyboard.");
+        return;
+    }
+    swkbdConfigMakePresetDefault(&keyboard);
+    swkbdConfigSetHeaderText(&keyboard,"Logitech K380 Bluetooth address");
+    swkbdConfigSetGuideText(&keyboard,"Enter 12 hexadecimal digits, with or without colons");
+    swkbdConfigSetOkButtonText(&keyboard,"Save");
+    swkbdConfigSetStringLenMin(&keyboard,12);
+    swkbdConfigSetStringLenMax(&keyboard,17);
+    char initial[18];
+    if (k380_configured) {
+        address_text(initial,k380_address);
+        swkbdConfigSetInitialText(&keyboard,initial);
+    }
+    char text[64]={0};
+    const Result entered=swkbdShow(&keyboard,text,sizeof(text));
+    swkbdClose(&keyboard);
+    if (R_FAILED(entered)) return;
+    const uint64_t address=k380_parse_address(text,strlen(text));
+    if (!address) {
+        status(CONSOLE_YELLOW,"Enter the six-byte Bluetooth address of your K380.");
+    } else if (k380_configured&&address==k380_parse_address(initial,strlen(initial))) {
+        status(CONSOLE_GREEN,"The keyboard address is already saved.");
+    } else if (ktSetupSaveAddress(address)) {
+        load_keyboard_address();
+        setup_reboot_pending=true;
+        status(CONSOLE_GREEN,"Address saved. Reboot after finishing setup.");
+    } else {
+        status(CONSOLE_RED,"Could not save the keyboard address to the SD card.");
+    }
+}
+
+static void first_run_setup(void) {
+    bool redraw=true;
+    KtSetupPlan plan;
+    const char *error=NULL;
+    while (running) {
+        if (redraw) {
+            error=ktSetupPlan(&plan);
+            screen("KeyboardTaco setup");
+            if (status_text[0]) printf("  %s%s" CONSOLE_RESET "\n\n",status_color,status_text);
+            printf("  Keyboard address: %s\n",k380_configured?"saved":"required");
+            printf("  HCI input service: %s\n",hci_available()?"running":"waiting for an emuMMC boot");
+            if (error) printf("  %s\n",error);
+            else {
+                printf("  Hekate profile: %s\n",plan.profile.name);
+                printf("  MissionControl 0.16.2: %s\n",plan.install_missioncontrol?"ready to install":"installed");
+                printf("  HCI module: %s\n",plan.boot_changes?"SD changes pending":"prepared on the SD card");
+            }
+            printf("\n  [Y] Enter or change the keyboard address\n");
+            if (!error&&plan.boot_changes&&k380_configured)
+                printf("  [A] Install the pending files for this emuMMC profile\n");
+            printf("  [B] Return to main menu  [+] Exit\n");
+            consoleUpdate(NULL);
+            redraw=false;
+        }
+        const u64 buttons=input();
+        if ((buttons&HidNpadButton_B)||!running) break;
+        if (buttons&HidNpadButton_Y) {
+            edit_keyboard_address();
+            redraw=true;
+        } else if ((buttons&HidNpadButton_A)&&!error&&plan.boot_changes&&k380_configured) {
+            const char *install_error=ktSetupInstall(&plan);
+            if (install_error) status(CONSOLE_RED,"%s",install_error);
+            else {
+                setup_reboot_pending=true;
+                status(CONSOLE_GREEN,"Setup complete. Reboot into the emuMMC profile shown below.");
+            }
+            redraw=true;
+        }
+        svcSleepThread(16000000);
+    }
+}
+
 static void menu(void) {
     screen("Pair and test a Bluetooth keyboard");
     if (status_text[0]) printf("  %s%s" CONSOLE_RESET "\n\n",status_color,status_text);
     if (!k380_configured)
         printf("  Set the K380 address in /switch/KeyboardTaco/address.txt.\n\n");
+    if (setup_reboot_pending)
+        printf("  Reboot into emuMMC to apply your setup changes.\n\n");
+    printf(CONSOLE_CYAN "  [L] " CONSOLE_RESET "Setup and keyboard address\n");
     if (hosversionAtLeast(13,0,0)) {
         printf("  Hold a free Easy-Switch key until its LED flashes fast.\n");
         printf(CONSOLE_CYAN "  [A] " CONSOLE_RESET "Scan for and select a Bluetooth device\n");
@@ -960,11 +1050,17 @@ int main(void) {
         }
     } else status(CONSOLE_YELLOW,"Classic diagnostics require firmware 13.0.0 or later.");
 
-    menu();
+    if (firmware==MAKEHOSVERSION(21,1,0)&&(!k380_configured||!hci_available()))
+        first_run_setup();
+    if (running) menu();
     while (running) {
         const u64 buttons=input();
         if (!running) break;
-        if (hosversionAtLeast(13,0,0)&&(buttons&HidNpadButton_A)) {
+        if (buttons&HidNpadButton_L) {
+            first_run_setup();
+        } else if (setup_reboot_pending&&(buttons&(HidNpadButton_R|HidNpadButton_X|HidNpadButton_Y))) {
+            status(CONSOLE_YELLOW,"Reboot into emuMMC to apply the keyboard setup.");
+        } else if (hosversionAtLeast(13,0,0)&&(buttons&HidNpadButton_A)) {
             if (ensure_driver()) inquiry();
         } else if (hosversionAtLeast(13,0,0)&&(buttons&HidNpadButton_R)) {
             bool hid_requested=false;

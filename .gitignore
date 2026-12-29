@@ -1,4 +1,5 @@
 keyboard-taco-test
+keyboard-taco-setup-test
 probe/*.elf
 probe/*.nro
 probe/*.nacp
