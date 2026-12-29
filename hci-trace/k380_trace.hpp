@@ -16,6 +16,8 @@ class PairingTrace {
 public:
     using Log = void (*)(const char *event, int status, int io, int oob, int auth);
 
+    void SetTargetAddress(std::uint64_t address) { target_address = address; }
+
     void Feed(bool from_controller, const void *input, std::size_t size, Log log,
               HidLog hid_log = nullptr, HidCapture capture = {}, ScanResult scan = nullptr) {
         auto &frame = from_controller ? incoming : outgoing;
@@ -87,7 +89,7 @@ private:
     };
 
     // Bluetooth device addresses in HCI packets are least-significant octet first.
-    static constexpr std::uint8_t address[]{0xc2, 0xa9, 0x65, 0x35, 0x73, 0xf4};
+    std::uint64_t target_address = 0;
     Frame incoming;
     Frame outgoing;
     HidAclTrace hid;
@@ -96,9 +98,13 @@ private:
     bool inquiry_active = false;
     bool inquiry_saw_target = false;
 
-    static bool IsTarget(const Frame &frame, std::size_t offset) {
-        return frame.payload_size >= offset + sizeof(address) &&
-               std::memcmp(frame.payload + offset, address, sizeof(address)) == 0;
+    bool IsTarget(const Frame &frame, std::size_t offset) const {
+        if (!target_address || frame.payload_size < offset + 6) return false;
+        std::uint64_t address = 0;
+        for (std::size_t i = 6; i != 0; --i) {
+            address = (address << 8) | frame.payload[offset + i - 1];
+        }
+        return target_address == address;
     }
 
     void Complete(Frame &frame, bool from_controller, Log log, HidLog hid_log, HidCapture capture, ScanResult scan) {

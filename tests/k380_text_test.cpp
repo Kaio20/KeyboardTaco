@@ -70,8 +70,8 @@ int main() {
     tap(0x50);
     assert(k380TextConsolePreview(input, console, sizeof(console)) == 1);
     tap(0x4c);  // Delete removes a complete UTF-8 character to the right.
-    assert(std::strcmp(k380TextLastKey(input), "Entf") == 0);
-    assert(std::strcmp(k380TextLastCode(input), "Seite 0x07  Code 0x004C  Report 0x01  Mod 0x00") == 0);
+    assert(std::strcmp(k380TextLastKey(input), "Delete") == 0);
+    assert(std::strcmp(k380TextLastCode(input), "Page 0x07  Code 0x004C  Report 0x01  Mod 0x00") == 0);
     assert(std::strcmp(k380TextPreview(input), "ab") == 0);
     tap(0x06);  // insert c between a and b
     assert(std::strcmp(k380TextPreview(input), "acb") == 0);
@@ -91,12 +91,12 @@ int main() {
     assert(std::strcmp(k380TextLastKey(input), "F1") == 0);
     assert(std::strstr(k380TextLastCode(input), "Code 0x003A") != nullptr);
     tap(0x45, 2);
-    assert(std::strcmp(k380TextLastCode(input), "Seite 0x07  Code 0x0045  Report 0x01  Mod 0x02") == 0);
+    assert(std::strcmp(k380TextLastCode(input), "Page 0x07  Code 0x0045  Report 0x01  Mod 0x02") == 0);
 
     constexpr const char *consumer[]{
-        "Zurueck", "Menue", "Startseite", "Tastaturlayout", "Suchen",
-        "Vorheriger Titel", "Wiedergabe / Pause", "Naechster Titel", "Stumm",
-        "Leiser", "Lauter", "Ein/Aus", "Menue",
+        "Back", "Menu", "Home", "Keyboard Layout", "Search",
+        "Previous Track", "Play / Pause", "Next Track", "Mute",
+        "Volume Down", "Volume Up", "Power", "Menu",
     };
     const auto before_consumer = k380TextPresses(input);
     const std::uint8_t consumer_release[]{2, 0, 0};
@@ -106,14 +106,14 @@ int main() {
         assert(k380TextReport(input, frame, sizeof(frame)));
         assert(k380TextReport(input, frame, sizeof(frame)));
         assert(std::strcmp(k380TextLastKey(input), consumer[bit]) == 0);
-        if (bit == 10) assert(std::strcmp(k380TextLastCode(input), "Seite 0x0C  Code 0x00E9  Report 0x02  Mod 0x00") == 0);
+        if (bit == 10) assert(std::strcmp(k380TextLastCode(input), "Page 0x0C  Code 0x00E9  Report 0x02  Mod 0x00") == 0);
         assert(k380TextReport(input, consumer_release, sizeof(consumer_release)));
     }
     assert(k380TextPresses(input) == before_consumer + std::size(consumer));
     const std::uint8_t system_sleep[]{4, 1};
     assert(k380TextReport(input, system_sleep, sizeof(system_sleep)));
-    assert(std::strcmp(k380TextLastKey(input), "Ruhezustand") == 0);
-    assert(std::strcmp(k380TextLastCode(input), "Seite 0x01  Code 0x0082  Report 0x04  Mod 0x00") == 0);
+    assert(std::strcmp(k380TextLastKey(input), "Sleep") == 0);
+    assert(std::strcmp(k380TextLastCode(input), "Page 0x01  Code 0x0082  Report 0x04  Mod 0x00") == 0);
     const std::uint8_t device_status[]{3, 15, 0, 0, 0, 0, 0, 0};
     assert(k380TextReport(input, device_status, sizeof(device_status)));
     assert(k380TextPresses(input) == before_consumer + std::size(consumer) + 1);

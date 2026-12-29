@@ -5,3 +5,5 @@ probe/*.nacp
 probe/*.map
 probe/*.o
 build/k380-live-input/
+build/release/
+build/offline/

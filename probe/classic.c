@@ -5,17 +5,19 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include "keyboard_taco/k380_address.h"
 #include "keyboard_taco/k380_text.h"
 
 #define DIRECTORY "sdmc:/switch/KeyboardTaco"
-#define VERSION "0.3.0"
+#define VERSION "0.4.0"
 #define NS_PER_SECOND 1000000000ULL
 
-#define K380_ADDRESS {{0xf4,0x73,0x35,0x65,0xa9,0xc2}}
-static const BtdrvAddress k380_address=K380_ADDRESS;
-static BtdrvAddress target=K380_ADDRESS;
-static BtdrvAddress driver_target=K380_ADDRESS;
-static char target_name[64]="Logitech K380 (Vorgabe)";
+static BtdrvAddress k380_address;
+static BtdrvAddress target;
+static BtdrvAddress driver_target;
+static bool k380_configured;
+static bool target_selected;
+static char target_name[64]="No keyboard selected";
 static FILE *logfile;
 static PadState pad;
 static bool running=true;
@@ -28,6 +30,23 @@ static Event mc_hid_event;
 static bool mc_hid_connected;
 static const char *status_color=CONSOLE_WHITE;
 static char status_text[128];
+
+static void load_keyboard_address(void) {
+    FILE *file=fopen("sdmc:" K380_ADDRESS_FILE,"rb");
+    if (!file) return;
+    char text[K380_ADDRESS_FILE_LIMIT];
+    const size_t size=fread(text,1,sizeof(text),file);
+    uint64_t address=size<sizeof(text)&&!ferror(file)?k380_parse_address(text,size):0;
+    fclose(file);
+    if (!address) return;
+    for (size_t i=6;i>0;--i) {
+        k380_address.address[i-1]=(u8)address;
+        address>>=8;
+    }
+    driver_target=target=k380_address;
+    k380_configured=target_selected=true;
+    snprintf(target_name,sizeof(target_name),"Logitech K380 (configured)");
+}
 
 static void record(const char *fmt, ...) {
     if (!logfile) return;
@@ -90,14 +109,15 @@ static void address_text(char text[18],BtdrvAddress address) {
 
 static void screen(const char *title) {
     char address[18];
-    address_text(address,driver_target);
+    if (target_selected) address_text(address,driver_target);
+    else snprintf(address,sizeof(address),"-");
     printf(CONSOLE_RESET);
     consoleClear();
     printf(CONSOLE_CYAN
            "  KeyboardTaco Classic                         v" VERSION "\n"
            "  ---------------------------------------------------\n\n"
            CONSOLE_WHITE "  %s\n" CONSOLE_RESET
-           "  Ziel   %.45s   %s\n\n",title,target_name,address);
+           "  Target   %.45s   %s\n\n",title,target_name,address);
 }
 
 static u64 input(void) {
@@ -120,7 +140,7 @@ static bool same_address(BtdrvAddress address,BtdrvAddress expected) {
 }
 
 static bool matches_target(BtdrvAddress address) {
-    return same_address(address,target);
+    return target_selected&&same_address(address,target);
 }
 
 static void record_target(const char *operation,BtdrvAddress address) {
@@ -259,7 +279,7 @@ static void add_device(ScanDevice devices[],size_t *count,BtdrvAddress address,c
         const unsigned char c=(unsigned char)name[i];
         candidate.name[i]=c>=32&&c<=126?(char)c:'?';
     }
-    if (same_address(address,k380_address)) {
+    if (k380_configured&&same_address(address,k380_address)) {
         candidate.address=k380_address;
         candidate.priority=3;
     } else if (name_contains(candidate.name,"K380")) candidate.priority=2;
@@ -297,7 +317,7 @@ static void add_saved_keyboards(ScanDevice devices[],size_t *count) {
         snprintf(name,sizeof(name),"%.63s",entries[i].name);
         const u8 *cod=entries[i].class_of_device.class_of_device;
         const bool keyboard_class=(cod[1]&0x1f)==5&&(cod[0]&0x40)!=0;
-        if (same_address(entries[i].addr,k380_address)||keyboard_class||
+        if ((k380_configured&&same_address(entries[i].addr,k380_address))||keyboard_class||
             name_contains(name,"Keyboard")||name_contains(name,"Tastatur"))
             add_device(devices,count,entries[i].addr,name,ScanPaired);
     }
@@ -313,9 +333,9 @@ static int compare_devices(const void *left,const void *right) {
 }
 
 static const char *scan_source_label(unsigned sources) {
-    if (sources&ScanHci) return (sources&ScanPaired)?"HCI + gekoppelt":"HCI-Funk";
-    if (sources&ScanFound) return (sources&ScanPaired)?"Funk + gekoppelt":"Funk";
-    return (sources&ScanPaired)?"Gekoppelt":"Direktadresse";
+    if (sources&ScanHci) return (sources&ScanPaired)?"HCI + paired":"HCI scan";
+    if (sources&ScanFound) return (sources&ScanPaired)?"Radio + paired":"Radio";
+    return (sources&ScanPaired)?"Paired":"Configured address";
 }
 
 static void choose_device(ScanDevice devices[],size_t count,bool target_seen) {
@@ -324,11 +344,11 @@ static void choose_device(ScanDevice devices[],size_t count,bool target_seen) {
     bool redraw=true;
     while (running) {
         if (redraw) {
-            screen("Bluetooth-Geraet auswaehlen");
-            printf("  Funktreffer und gespeicherte Tastaturen. K380 zuerst.\n");
+            screen("Select a Bluetooth device");
+            printf("  Nearby devices and saved keyboards. K380 first.\n");
             if (!target_seen)
-                printf("  Aktuelles Ziel hat bei der Funksuche nicht geantwortet.\n");
-            printf("  [Steuerkreuz hoch/runter] Auswaehlen  [A] Uebernehmen  [B] Zurueck\n\n");
+                printf("  The selected device did not reply to the scan.\n");
+            printf("  [D-pad up/down] Move  [A] Select  [B] Back\n\n");
             const size_t first=selected/ScanPageSize*ScanPageSize;
             for (size_t i=first;i<count&&i<first+ScanPageSize;++i) {
                 char address[18];
@@ -336,9 +356,9 @@ static void choose_device(ScanDevice devices[],size_t count,bool target_seen) {
                 printf("%s  %c %-33.33s %s  %s" CONSOLE_RESET "\n",
                        i==selected?CONSOLE_CYAN:CONSOLE_RESET,
                        i==selected?'>':' ',
-                       devices[i].name[0]?devices[i].name:"(Name unbekannt)",address,scan_source_label(devices[i].sources));
+                       devices[i].name[0]?devices[i].name:"(Unknown name)",address,scan_source_label(devices[i].sources));
             }
-            printf("\n  %zu von %zu Geraeten\n",selected+1,count);
+            printf("\n  %zu of %zu devices\n",selected+1,count);
             consoleUpdate(NULL);
             redraw=false;
         }
@@ -346,12 +366,13 @@ static void choose_device(ScanDevice devices[],size_t count,bool target_seen) {
         if ((buttons&HidNpadButton_B)||!running) break;
         if (buttons&HidNpadButton_A) {
             driver_target=target=devices[selected].address;
+            target_selected=true;
             snprintf(target_name,sizeof(target_name),"%s",
-                     devices[selected].name[0]?devices[selected].name:"Name unbekannt");
+                     devices[selected].name[0]?devices[selected].name:"Unknown name");
             mc_hid_connected=false;
             record_target("Selected Bluetooth target",driver_target);
             record("Selected Bluetooth sources: %s\n",scan_source_label(devices[selected].sources));
-            status(CONSOLE_GREEN,"Geraet ausgewaehlt. [R] koppelt, [X] verbindet.");
+            status(CONSOLE_GREEN,"Device selected. [R] Pair, [X] Connect.");
             return;
         }
         if (buttons&HidNpadButton_Up) {
@@ -363,13 +384,14 @@ static void choose_device(ScanDevice devices[],size_t count,bool target_seen) {
         }
         svcSleepThread(16000000);
     }
-    status(CONSOLE_YELLOW,"Auswahl beendet. Ziel bleibt %s.",target_name);
+    status(CONSOLE_YELLOW,"Selection cancelled. Target is %s.",target_name);
 }
 
 static void show_inquiry_devices(ScanDevice devices[],size_t count,bool target_seen) {
     add_saved_keyboards(devices,&count);
-    add_device(devices,&count,k380_address,"Logitech K380",0);
-    choose_device(devices,count,target_seen);
+    if (k380_configured) add_device(devices,&count,k380_address,"Logitech K380",0);
+    if (count) choose_device(devices,count,target_seen);
+    else status(CONSOLE_YELLOW,"No Classic devices found. Check pairing mode and try [A] again.");
 }
 
 static bool read_hci_scan(Service *service,ScanDevice devices[],size_t *count) {
@@ -398,9 +420,9 @@ static void inquiry(void) {
     if (!ensure_driver()) return;
     const bool mc_ready=eventActive(&mc_core_event);
     if (mc_ready) (void)eventWait(&mc_core_event,0);
-    screen("Bluetooth-Geraete suchen");
-    printf("  An der K380 Easy-Switch 3 halten, bis die LED schnell blinkt.\n\n");
-    printf(CONSOLE_CYAN "  [B] " CONSOLE_RESET "Suche beenden und Treffer anzeigen\n");
+    screen("Scan for Bluetooth devices");
+    printf("  Hold a free Easy-Switch key until its LED flashes fast.\n\n");
+    printf(CONSOLE_CYAN "  [B] " CONSOLE_RESET "Stop scan and show results\n");
     consoleUpdate(NULL);
 
     // UINT32_MAX tells libnx to request the driver's default service set.
@@ -513,36 +535,36 @@ static Result read_signalled_pairing_notice(PairingNotice *notice) {
 }
 
 static void pairing_screen(PairingNotice notice,bool event_channel_ready,bool confirmation_sent) {
-    screen("1 / 3    Tastatur koppeln");
+    screen("1 / 3    Pair keyboard");
     switch (notice.prompt) {
         case PairingNumber:
-            printf(CONSOLE_GREEN "  Kopplungscode   %06ld\n\n" CONSOLE_RESET,(long)notice.number);
-            printf("  Diese Zahl auf der Tastatur eingeben und Enter druecken.\n");
+            printf(CONSOLE_GREEN "  Pairing code   %06ld\n\n" CONSOLE_RESET,(long)notice.number);
+            printf("  Type the code on the keyboard and press Enter.\n");
             break;
         case PairingConfirmation:
             if (confirmation_sent) {
-                printf("  Bestaetigung gesendet. Die App prueft die Verbindung.\n");
+                printf("  Confirmation sent. Checking the connection.\n");
             } else {
-                printf("  Das System wartet auf eine Bestaetigung am Controller.\n");
-                printf(CONSOLE_CYAN "  [A] " CONSOLE_RESET "Kopplung mit dem Zielgeraet bestaetigen\n");
+                printf("  The system is waiting for controller confirmation.\n");
+                printf(CONSOLE_CYAN "  [A] " CONSOLE_RESET "Confirm pairing with the selected device\n");
             }
             break;
         case PairingLegacyPin:
-            printf(CONSOLE_GREEN "  Klassische PIN   0000\n\n" CONSOLE_RESET);
-            printf("  MissionControl hat die Standard-PIN gesendet.\n");
-            printf("  Bei PIN-Eingabe 0000 auf der Tastatur tippen und Enter druecken.\n");
+            printf(CONSOLE_GREEN "  Classic PIN   0000\n\n" CONSOLE_RESET);
+            printf("  MissionControl sent the default PIN.\n");
+            printf("  If prompted, type 0000 on the keyboard and press Enter.\n");
             break;
         case PairingUnknown:
-            printf("  Die Tastatur hat eine Kopplungsmeldung ohne lesbaren Code geliefert.\n");
+            printf("  Pairing prompt received without a readable code.\n");
             break;
         case PairingNone:
-            printf("  Die Tastatur muss im Kopplungsmodus sein.\n");
+            printf("  Put the keyboard in pairing mode.\n");
             if (!event_channel_ready)
-                printf("  Fuer die Codeanzeige ist MissionControl 0.16.2 erforderlich.\n");
+                printf("  Pairing prompts require MissionControl 0.16.2.\n");
             break;
     }
-    printf("\n  Sobald die Tastatur verbunden ist, startet der Tastentest.\n");
-    printf(CONSOLE_CYAN "\n  [B] " CONSOLE_RESET "Kopplung abbrechen\n");
+    printf("\n  The key test starts when the keyboard connects.\n");
+    printf(CONSOLE_CYAN "\n  [B] " CONSOLE_RESET "Cancel pairing\n");
     consoleUpdate(NULL);
 }
 
@@ -566,8 +588,8 @@ static bool pair_target(bool *hid_requested) {
     driver_result("Native btdrvCreateBond",rc);
     if (R_FAILED(rc)) {
         if (rc==KERNELRESULT(ConnectionClosed))
-            status(CONSOLE_RED,"Treibersitzung bei Kopplungsanfrage geschlossen. Ergebnis unbekannt.");
-        else status(CONSOLE_RED,"Kopplungsanfrage fehlgeschlagen (0x%08lX).",(unsigned long)rc);
+            status(CONSOLE_RED,"The driver session closed during pairing. Outcome unknown.");
+        else status(CONSOLE_RED,"Pairing request failed (0x%08lX).",(unsigned long)rc);
         return false;
     }
 
@@ -648,28 +670,28 @@ static bool pair_target(bool *hid_requested) {
            (unsigned)confirmation_sent,(unsigned)*hid_requested,(unsigned)hid_connected);
     if (new_bond||hid_connected) return true;
     if (confirmation_rc==KERNELRESULT(ConnectionClosed)) {
-        status(CONSOLE_YELLOW,"Treibersitzung bei Bestaetigung geschlossen. Kopplungsstatus unbekannt.");
+        status(CONSOLE_YELLOW,"The driver session closed during confirmation.");
         return false;
     }
     if (ensure_driver()) driver_result("btdrvCancelBond",btdrvCancelBond(address));
     if (R_FAILED(confirmation_rc)) {
-        status(CONSOLE_RED,"Kopplungsbestaetigung fehlgeschlagen (0x%08lX).",(unsigned long)confirmation_rc);
+        status(CONSOLE_RED,"Pairing confirmation failed (0x%08lX).",(unsigned long)confirmation_rc);
         return false;
     }
-    if (cancelled||!running) status(CONSOLE_YELLOW,"Kopplungsversuch abgebrochen.");
+    if (cancelled||!running) status(CONSOLE_YELLOW,"Pairing cancelled.");
     else if (paired==TargetPresent)
-        status(CONSOLE_YELLOW,"Vorhandener Eintrag. Neue Kopplung nicht bestaetigt. [X] verbindet direkt.");
+        status(CONSOLE_YELLOW,"A saved pairing exists. Press [X] to connect.");
     else if (paired==TargetUnknown)
-        status(CONSOLE_YELLOW,"Kopplungsstatus unbekannt. Details stehen in classic-probe.log.");
+        status(CONSOLE_YELLOW,"Pairing status unknown. See classic-probe.log.");
     else
-        status(CONSOLE_YELLOW,"Kopplung nicht bestaetigt. [R] versucht es erneut. [A] sucht ein anderes Ziel.");
+        status(CONSOLE_YELLOW,"Pairing unconfirmed. Press [R] to retry or [A] to scan.");
     return false;
 }
 
 static bool connect_target(bool hid_requested) {
-    screen("2 / 3    Tastatur verbinden");
-    printf("  Warte auf die Verbindung zur Tastatur.\n");
-    printf("  Der Tastentest startet, sobald die Verbindung steht.\n\n");
+    screen("2 / 3    Connect keyboard");
+    printf("  Waiting for the keyboard to connect.\n");
+    printf("  The key test starts as soon as the keyboard connects.\n\n");
     consoleUpdate(NULL);
 
     open_mc_events();
@@ -683,23 +705,23 @@ static bool connect_target(bool hid_requested) {
         const Result rc=btdrvOpenHidConnection(driver_target);
         driver_result("btdrvOpenHidConnection",rc);
         if (R_FAILED(rc)) {
-            status(CONSOLE_RED,"Tastaturverbindung fehlgeschlagen (0x%08lX). [X] erneut versuchen.",(unsigned long)rc);
+            status(CONSOLE_RED,"Connection failed (0x%08lX). Press [X] to retry.",(unsigned long)rc);
             return false;
         }
     }
     if (!manager_available&&!eventActive(&mc_hid_event)) {
-        status(CONSOLE_YELLOW,"HID-Anfrage akzeptiert. Verbindungsstatus nicht lesbar.");
+        status(CONSOLE_YELLOW,"HID request accepted. Connection status unavailable.");
         return false;
     }
 
     const u64 deadline=armGetSystemTick()+armNsToTicks(15*NS_PER_SECOND);
-    printf("  Warte bis zu 15 s auf die Bestaetigung vom System.\n\n");
-    printf(CONSOLE_CYAN "  [B] " CONSOLE_RESET "Warten beenden\n");
+    printf("  Waiting up to 15 seconds for the system to confirm.\n\n");
+    printf(CONSOLE_CYAN "  [B] " CONSOLE_RESET "Stop waiting\n");
     consoleUpdate(NULL);
     TargetState state=TargetUnknown;
     while (running&&armGetSystemTick()<deadline) {
         if (input()&HidNpadButton_B || !running) {
-            status(CONSOLE_YELLOW,"Warten beendet. Kein HID-Link bestaetigt.");
+            status(CONSOLE_YELLOW,"Stopped waiting for HID confirmation.");
             return false;
         }
         state=hid_state();
@@ -710,26 +732,26 @@ static bool connect_target(bool hid_requested) {
         svcSleepThread(200000000);
     }
     status(CONSOLE_YELLOW,state==TargetUnknown?
-           "Verbindungsstatus unbekannt. [X] versucht die Verbindung erneut.":
-           "Tastatur nicht verbunden. [X] erneut versuchen oder mit [R] koppeln.");
+           "Connection status unknown. Press [X] to retry.":
+           "Keyboard disconnected. [X] Retry connection, [R] Pair.");
     return false;
 }
 
 static void key_screen(bool confirmed,unsigned presses,const char *last) {
-    screen("3 / 3    Tastendruecke testen");
+    screen("3 / 3    Test key presses");
     printf("  %s\n",
-           confirmed?"Zielgeraet laut Bluetooth-System verbunden.":"Classic-Verbindung zum Zielgeraet nicht bestaetigt.");
-    printf("  JETZT AUF DER TASTATUR TIPPEN\n");
-    printf("  A, Umschalt, Leertaste oder Ruecktaste druecken\n");
-    printf("  und jede Taste wieder loslassen.\n\n");
-    printf("  Tastendruecke   %s%u" CONSOLE_RESET "\n",presses?CONSOLE_GREEN:CONSOLE_YELLOW,presses);
-    printf("  Letzte Eingabe  %s\n\n",last);
-    printf(CONSOLE_CYAN "  [B] " CONSOLE_RESET "Test beenden\n");
+           confirmed?"Bluetooth reports the device is connected.":"Classic connection is unconfirmed.");
+    printf("  TYPE ON THE KEYBOARD NOW\n");
+    printf("  Press A, Shift, Space or Backspace\n");
+    printf("  and release each key.\n\n");
+    printf("  Key presses   %s%u" CONSOLE_RESET "\n",presses?CONSOLE_GREEN:CONSOLE_YELLOW,presses);
+    printf("  Last input  %s\n\n",last);
+    printf(CONSOLE_CYAN "  [B] " CONSOLE_RESET "Exit test\n");
     consoleUpdate(NULL);
 }
 
 static void test_system_keys(void) {
-    static const char *const names[]={"A","Umschalt","Leertaste","Ruecktaste"};
+    static const char *const names[]={"A","Shift","Space","Backspace"};
     const TargetState state=hid_state();
     const bool confirmed=state==TargetPresent;
     record("System keyboard test: target_connected=%u status_known=%u\n",
@@ -737,7 +759,7 @@ static void test_system_keys(void) {
     unsigned presses=0;
     bool previous[4]={0};
     bool baseline=false;
-    char last[48]="Warte auf Testtasten";
+    char last[48]="Waiting for test keys";
     key_screen(confirmed,presses,last);
     const u64 deadline=armGetSystemTick()+armNsToTicks(20*NS_PER_SECOND);
     while (running&&armGetSystemTick()<deadline) {
@@ -753,7 +775,7 @@ static void test_system_keys(void) {
             bool redraw=false;
             for (size_t i=0;i<sizeof(keys)/sizeof(keys[0]);++i) {
                 if (baseline&&keys[i]!=previous[i]) {
-                    const char *edge=keys[i]?"gedrueckt":"losgelassen";
+                    const char *edge=keys[i]?"pressed":"released";
                     if (keys[i]) ++presses;
                     record("SYSTEM KEY %s %s\n",names[i],edge);
                     snprintf(last,sizeof(last),"%s %s",names[i],edge);
@@ -767,26 +789,26 @@ static void test_system_keys(void) {
         svcSleepThread(16000000);
     }
     if (!presses)
-        status(CONSOLE_YELLOW,"0 Testtasten vom System empfangen.");
+        status(CONSOLE_YELLOW,"The system received zero test keys.");
     else
-        status(confirmed?CONSOLE_GREEN:CONSOLE_YELLOW,"%u Testtasten empfangen. Verbindung zum Ziel %s.",
-               presses,confirmed?"bestaetigt":"nicht bestaetigt");
+        status(confirmed?CONSOLE_GREEN:CONSOLE_YELLOW,"%u key presses received. Connection %s.",
+               presses,confirmed?"confirmed":"unconfirmed");
 }
 
 static void raw_key_screen(const K380TextInput *text,bool channel_open,unsigned reports,unsigned decoded,const char *last_report) {
-    screen("3 / 3    K380 direkt testen");
-    printf("  %s\n",channel_open?"HID-Kanal verbunden.":"Warte auf den HID-Kanal der K380.");
-    printf("  QWERTZ. Pfeile bewegen den Cursor, Entf loescht rechts.\n\n");
-    printf("  Bluetooth-Reports   %u    Erkannt   %u    Tastendruecke   %u\n\n",
+    screen("3 / 3    Test direct K380 input");
+    printf("  %s\n",channel_open?"HID channel connected.":"Waiting for the K380 HID channel.");
+    printf("  QWERTZ. Arrow keys move the cursor. Delete erases right.\n\n");
+    printf("  Bluetooth-Reports   %u    Decoded   %u    Key presses   %u\n\n",
            reports,decoded,k380TextPresses(text));
     char preview[K380_TEXT_PREVIEW_CAPACITY];
     const size_t cursor=k380TextConsolePreview(text,preview,sizeof(preview));
     printf(CONSOLE_GREEN "%.*s" CONSOLE_CYAN "|" CONSOLE_GREEN "%s" CONSOLE_RESET "\n\n",
            (int)cursor,preview,preview+cursor);
-    printf("  Letzte Taste: %s\n",k380TextLastKey(text));
-    printf("  HID-Tastencode  %s\n",k380TextLastCode(text));
-    printf("  Letzter Report  %s\n\n",last_report);
-    printf(CONSOLE_CYAN "  [B] " CONSOLE_RESET "Test beenden\n");
+    printf("  Last key: %s\n",k380TextLastKey(text));
+    printf("  HID usage  %s\n",k380TextLastCode(text));
+    printf("  Last report  %s\n\n",last_report);
+    printf(CONSOLE_CYAN "  [B] " CONSOLE_RESET "Exit test\n");
     consoleUpdate(NULL);
 }
 
@@ -795,7 +817,7 @@ static void test_raw_keys(void) {
     Result rc=open_input_port(&service);
     if (R_FAILED(rc)) {
         result("Connect K380 input port",rc);
-        status(CONSOLE_YELLOW,"K380-Eingabedienst fehlt. Starte das Hekate-Profil KeyboardTaco HCI Diagnose.");
+        status(CONSOLE_YELLOW,"K380 input service unavailable. Boot the configured emuMMC profile.");
         return;
     }
     u32 version=0;
@@ -805,14 +827,14 @@ static void test_raw_keys(void) {
     if (R_FAILED(rc)||version<K380_INPUT_VERSION||version>K380_INPUT_DIAGNOSTIC_VERSION) {
         result("Start K380 input session",rc);
         serviceClose(&service);
-        status(CONSOLE_RED,"K380-Eingabedienst konnte nicht gestartet werden. App und HCI-Modul pruefen.");
+        status(CONSOLE_RED,"Could not start K380 input. Check the app and HCI module versions.");
         return;
     }
 
     K380TextInput *text=k380TextCreate();
     if (!text) {
         serviceClose(&service);
-        status(CONSOLE_RED,"Tastaturtest konnte nicht gestartet werden.");
+        status(CONSOLE_RED,"Could not start the key test.");
         return;
     }
     record("Raw K380 input test: service_version=%u\n",(unsigned)version);
@@ -820,7 +842,7 @@ static void test_raw_keys(void) {
     unsigned reports=0, decoded=0, dropped=0;
     unsigned keyboard_reports=0, consumer_reports=0, system_reports=0, status_reports=0;
     unsigned unknown_reports=0;
-    char last_report[80]="Warte auf HID-Reports";
+    char last_report[80]="Waiting for HID reports";
     raw_key_screen(text,channel_open,reports,decoded,last_report);
     const u64 deadline=armGetSystemTick()+armNsToTicks(20*NS_PER_SECOND);
     while (running&&armGetSystemTick()<deadline) {
@@ -844,8 +866,8 @@ static void test_raw_keys(void) {
                 ++reports;
                 const size_t size=version>=K380_INPUT_EXTENDED_VERSION?frame.report_size:K380_KEYBOARD_REPORT_SIZE;
                 const bool valid=size<=sizeof(frame.report)&&k380TextReport(text,frame.report,size);
-                snprintf(last_report,sizeof(last_report),"ID 0x%02X  %zu Byte%s",(unsigned)frame.report[0],size,
-                         valid?"":"  Format unbekannt");
+                snprintf(last_report,sizeof(last_report),"ID 0x%02X  %zu bytes%s",(unsigned)frame.report[0],size,
+                         valid?"":"  Unknown format");
                 if (valid) {
                     ++decoded;
                     switch (frame.report[0]) {
@@ -860,7 +882,7 @@ static void test_raw_keys(void) {
                 ++reports;
                 ++unknown_reports;
                 const unsigned size=(unsigned)frame.report[1]|((unsigned)frame.report[2]<<8);
-                snprintf(last_report,sizeof(last_report),"ID 0x%02X  %u Byte  Format unbekannt",(unsigned)frame.report[0],size);
+                snprintf(last_report,sizeof(last_report),"ID 0x%02X  %u bytes  Unknown format",(unsigned)frame.report[0],size);
                 redraw=true;
             }
         }
@@ -877,32 +899,34 @@ static void test_raw_keys(void) {
     record("Raw K380 report groups: keyboard=%u consumer=%u system=%u device_status=%u unknown=%u\n",
            keyboard_reports,consumer_reports,system_reports,status_reports,unknown_reports);
     if (R_FAILED(rc))
-        status(CONSOLE_YELLOW,"K380-Eingabedienst unterbrochen. %u Tastendruecke erkannt.",presses);
+        status(CONSOLE_YELLOW,"K380 input interrupted after %u key presses.",presses);
     else if (reports&&!decoded)
-        status(CONSOLE_YELLOW,"%u HID-Reports empfangen. Das Tastenformat wurde nicht erkannt.",reports);
+        status(CONSOLE_YELLOW,"Received %u HID reports with an unsupported key format.",reports);
     else
-        status(presses?CONSOLE_GREEN:CONSOLE_YELLOW,"K380 direkt: %u Tastendruecke aus %u Reports.",presses,reports);
+        status(presses?CONSOLE_GREEN:CONSOLE_YELLOW,"Direct K380 input received %u key presses from %u reports.",presses,reports);
 }
 
 static void test_keys(void) {
-    if (matches_target(k380_address)) test_raw_keys();
+    if (k380_configured&&matches_target(k380_address)) test_raw_keys();
     else test_system_keys();
 }
 
 static void menu(void) {
-    screen("Bluetooth-Tastatur koppeln und testen");
+    screen("Pair and test a Bluetooth keyboard");
     if (status_text[0]) printf("  %s%s" CONSOLE_RESET "\n\n",status_color,status_text);
+    if (!k380_configured)
+        printf("  Set the K380 address in /switch/KeyboardTaco/address.txt.\n\n");
     if (hosversionAtLeast(13,0,0)) {
-        printf("  Bei der K380 Easy-Switch 3 halten, bis die LED blinkt.\n");
-        printf(CONSOLE_CYAN "  [A] " CONSOLE_RESET "Bluetooth-Geraete suchen und auswaehlen\n");
-        printf(CONSOLE_CYAN "  [R] " CONSOLE_RESET "Angezeigtes Ziel direkt koppeln (auch ohne Suche)\n");
-        printf(CONSOLE_CYAN "  [X] " CONSOLE_RESET "Bereits gekoppelte Tastatur verbinden und testen\n");
+        printf("  Hold a free Easy-Switch key until its LED flashes fast.\n");
+        printf(CONSOLE_CYAN "  [A] " CONSOLE_RESET "Scan for and select a Bluetooth device\n");
+        printf(CONSOLE_CYAN "  [R] " CONSOLE_RESET "Pair with the selected device\n");
+        printf(CONSOLE_CYAN "  [X] " CONSOLE_RESET "Connect and test a paired keyboard\n");
     } else {
-        printf("  Classic-Suche, Kopplung und HID-Link ab Firmware 13.0.0.\n");
+        printf("  Classic scanning and pairing require firmware 13.0.0 or later.\n");
     }
-    printf(CONSOLE_CYAN "  [Y] " CONSOLE_RESET "Tastentest separat starten\n");
-    printf(CONSOLE_CYAN "  [+] " CONSOLE_RESET "Beenden\n\n");
-    printf("  Log: %s\n",logfile?"classic-probe.log":"Datei konnte nicht geoeffnet werden.");
+    printf(CONSOLE_CYAN "  [Y] " CONSOLE_RESET "Open the key test\n");
+    printf(CONSOLE_CYAN "  [+] " CONSOLE_RESET "Exit\n\n");
+    printf("  Log: %s\n",logfile?"classic-probe.log":"Could not open log file.");
     consoleUpdate(NULL);
 }
 
@@ -912,9 +936,10 @@ int main(void) {
     padInitializeDefault(&pad);
     hidInitializeKeyboard();
     mkdir(DIRECTORY,0777);
+    load_keyboard_address();
     logfile=fopen(DIRECTORY "/classic-probe.log","a");
     record("\n=== KeyboardTaco Classic " VERSION " ===\n");
-    record_target("Initial Bluetooth target",driver_target);
+    record("K380 address configured: %u\n",(unsigned)k380_configured);
     const u32 firmware=hosversionGet();
     record("Horizon %u.%u.%u\n",HOSVER_MAJOR(firmware),HOSVER_MINOR(firmware),HOSVER_MICRO(firmware));
 
@@ -931,9 +956,9 @@ int main(void) {
             const Result enabled_rc=btdrvIsBluetoothEnabled(&enabled);
             driver_result("btdrvIsBluetoothEnabled",enabled_rc);
             if (R_SUCCEEDED(enabled_rc)&&!enabled)
-                status(CONSOLE_YELLOW,"Bluetooth ist aus. Schalte es in den Systemeinstellungen ein.");
+                status(CONSOLE_YELLOW,"Bluetooth is off. Enable it in System Settings.");
         }
-    } else status(CONSOLE_YELLOW,"Classic-Diagnose benoetigt Firmware 13.0.0 oder neuer.");
+    } else status(CONSOLE_YELLOW,"Classic diagnostics require firmware 13.0.0 or later.");
 
     menu();
     while (running) {
@@ -943,11 +968,13 @@ int main(void) {
             if (ensure_driver()) inquiry();
         } else if (hosversionAtLeast(13,0,0)&&(buttons&HidNpadButton_R)) {
             bool hid_requested=false;
-            const bool paired=ensure_driver()&&pair_target(&hid_requested);
+            if (!target_selected) status(CONSOLE_YELLOW,"Set the keyboard address or use [A] to select a device.");
+            const bool paired=target_selected&&ensure_driver()&&pair_target(&hid_requested);
             if (paired&&running&&connect_target(hid_requested)&&running)
                 test_keys();
         } else if (hosversionAtLeast(13,0,0)&&(buttons&HidNpadButton_X)) {
-            if (ensure_driver()&&connect_target(false)&&running) test_keys();
+            if (!target_selected) status(CONSOLE_YELLOW,"Set the keyboard address or use [A] to select a device.");
+            if (target_selected&&ensure_driver()&&connect_target(false)&&running) test_keys();
         }
         else if (buttons&HidNpadButton_Y) test_keys();
         else {

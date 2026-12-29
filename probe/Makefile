@@ -27,7 +27,7 @@ KeyboardTacoProbe.nacp:
 KeyboardTacoProbe.nro: KeyboardTacoProbe.elf KeyboardTacoProbe.nacp
 	$(ELF2NRO) $< $@ --nacp=KeyboardTacoProbe.nacp
 
-classic.o: classic.c ../include/keyboard_taco/k380_text.h ../include/keyboard_taco/k380_input.h
+classic.o: classic.c ../include/keyboard_taco/k380_text.h ../include/keyboard_taco/k380_input.h ../include/keyboard_taco/k380_address.h
 	$(CC) $(CFLAGS) -I../include -c $< -o $@
 
 k380_text.o: ../src/k380_text.cpp ../include/keyboard_taco/k380_text.h ../include/keyboard_taco/k380_input.h ../include/keyboard_taco.hpp
@@ -37,7 +37,7 @@ KeyboardTacoClassic.elf: classic.o k380_text.o
 	$(CXX) $^ $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) -lnx -o $@
 
 KeyboardTacoClassic.nacp: Makefile
-	$(NACPTOOL) --create "KeyboardTaco Classic" "TacoMD" "0.3.0" $@
+	$(NACPTOOL) --create "KeyboardTaco Classic" "TacoMD" "0.4.0" $@
 
 KeyboardTacoClassic.nro: KeyboardTacoClassic.elf KeyboardTacoClassic.nacp
 	$(ELF2NRO) $< $@ --nacp=KeyboardTacoClassic.nacp

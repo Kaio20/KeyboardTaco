@@ -4,6 +4,7 @@
 #include "../amsmitm_fs_utils.hpp"
 #include "../amsmitm_initialization.hpp"
 #include "input_bridge.hpp"
+#include "k380_address.h"
 #include "uart_mitm_service.hpp"
 
 namespace ams::mitm::uart {
@@ -25,6 +26,19 @@ namespace ams::mitm::uart {
         size_t g_log_count = 0;
         os::ThreadType g_log_thread;
         alignas(os::ThreadStackAlignment) u8 g_log_stack[0x4000];
+        std::atomic<u64> g_keyboard_address{0};
+
+        u64 ReadKeyboardAddress() {
+            FsFile file;
+            if (R_FAILED(fs::OpenSdFile(&file, K380_ADDRESS_FILE, FsOpenMode_Read))) {
+                return 0;
+            }
+            char text[K380_ADDRESS_FILE_LIMIT];
+            u64 size = 0;
+            const auto result = fsFileRead(&file, 0, text, sizeof(text), FsReadOption_None, &size);
+            fsFileClose(&file);
+            return R_SUCCEEDED(result) && size < sizeof(text) ? k380_parse_address(text, size) : 0;
+        }
 
         void WriteLine(const char *line, size_t size) {
             R_DISCARD(fs::CreateAtmosphereSdFile(LogPath, 0, 0));
@@ -77,6 +91,9 @@ namespace ams::mitm::uart {
 
         void WritePendingLines(void *) {
             mitm::WaitInitialized();
+            const auto address = ReadKeyboardAddress();
+            g_keyboard_address.store(address, std::memory_order_relaxed);
+            LogPairing(address ? "Keyboard address loaded from SD" : "Keyboard address missing or invalid", -1, -1, -1, -1);
             while (true) {
                 g_log_event.Wait();
                 os::SleepThread(TimeSpan::FromMilliSeconds(200));
@@ -163,6 +180,7 @@ namespace ams::mitm::uart {
 
     Result UartPortService::Send(sf::Out<u64> out_size, const sf::InAutoSelectBuffer &data) {
         R_TRY(uartPortSessionSend(&m_port, data.GetPointer(), data.GetSize(), out_size.GetPointer()));
+        m_trace.SetTargetAddress(g_keyboard_address.load(std::memory_order_relaxed));
         m_trace.Feed(false, data.GetPointer(), std::min<u64>(data.GetSize(), out_size.GetValue()), LogPairing, LogHidCounts);
         R_SUCCEED();
     }
@@ -173,6 +191,7 @@ namespace ams::mitm::uart {
 
     Result UartPortService::Receive(sf::Out<u64> out_size, const sf::OutAutoSelectBuffer &data) {
         R_TRY(uartPortSessionReceive(&m_port, data.GetPointer(), data.GetSize(), out_size.GetPointer()));
+        m_trace.SetTargetAddress(g_keyboard_address.load(std::memory_order_relaxed));
         m_trace.Feed(true, data.GetPointer(), std::min<u64>(data.GetSize(), out_size.GetValue()),
                      LogPairing, LogHidCounts, ActiveK380Capture(), ActiveClassicScan());
         R_SUCCEED();

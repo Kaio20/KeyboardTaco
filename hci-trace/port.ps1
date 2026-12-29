@@ -29,6 +29,7 @@ foreach ($file in @('k380_trace.hpp', 'hid_acl_trace.hpp', 'uart_port.cpp', 'inp
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $traceSource
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../include/keyboard_taco/k380_input.h') -Destination $traceSource
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../include/keyboard_taco/k380_address.h') -Destination $traceSource
 
 $service = Get-Content -LiteralPath (Join-Path $upstreamRoot 'uart_mitm_service.hpp') -Raw
 $service = $service.Replace('#include "uart_mitm_logger.hpp"', '#include "k380_trace.hpp"')
@@ -86,7 +87,7 @@ $module = $module.Substring(0, $start) + @'
             }
             return;
         }
-        LogPairing("=== KeyboardTaco HCI trace v6 for F4:73:35:65:A9:C2 ===", -1, -1, -1, -1);
+        LogPairing("=== KeyboardTaco HCI v7 ===", -1, -1, -1, -1);
         LogPairing("Early UART declaration", g_uart_declaration.GetValue(), -1, -1, -1);
 
         const auto result = g_server_manager.RegisterMitmServer<UartMitmService>(PortIndex_Mitm, UartMitmServiceName);

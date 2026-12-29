@@ -13,8 +13,8 @@ struct K380TextInput {
     std::vector<keyboard_taco::KeyEvent> events;
     std::string preview;
     std::size_t cursor = 0;
-    char last_key[48] = "Warte auf Eingabe";
-    char last_code[80] = "Warte auf Eingabe";
+    char last_key[48] = "Waiting for input";
+    char last_code[80] = "Waiting for input";
     std::uint16_t consumer_keys = 0;
     bool system_sleep = false;
     bool overwrite = false;
@@ -83,7 +83,7 @@ void Insert(K380TextInput &input, std::string_view text) {
 constexpr char Letters[] = "abcdefghijklmnopqrstuvwxzy";
 
 void SetKeyCode(K380TextInput &input, unsigned report, unsigned page, unsigned usage, unsigned modifiers = 0) {
-    std::snprintf(input.last_code, sizeof(input.last_code), "Seite 0x%02X  Code 0x%04X  Report 0x%02X  Mod 0x%02X",
+    std::snprintf(input.last_code, sizeof(input.last_code), "Page 0x%02X  Code 0x%04X  Report 0x%02X  Mod 0x%02X",
                   page, usage, report, modifiers);
 }
 
@@ -104,48 +104,48 @@ void NameKeyboardKey(K380TextInput &input, std::uint8_t usage) {
     switch (usage) {
         case 0x28: name = "Enter"; break;
         case 0x29: name = "Esc"; break;
-        case 0x2a: name = "Ruecktaste"; break;
+        case 0x2a: name = "Backspace"; break;
         case 0x2b: name = "Tab"; break;
-        case 0x2c: name = "Leertaste"; break;
-        case 0x2d: name = "Eszett / Fragezeichen"; break;
-        case 0x2e: name = "Akzent"; break;
-        case 0x2f: name = "Ue"; break;
-        case 0x30: name = "Plus / Stern"; break;
-        case 0x31: case 0x32: name = "Raute / Apostroph"; break;
-        case 0x33: name = "Oe"; break;
-        case 0x34: name = "Ae"; break;
-        case 0x35: name = "Zirkumflex / Grad"; break;
-        case 0x36: name = "Komma / Semikolon"; break;
-        case 0x37: name = "Punkt / Doppelpunkt"; break;
-        case 0x38: name = "Minus / Unterstrich"; break;
-        case 0x39: name = "Feststelltaste"; break;
-        case 0x46: name = "Druck"; break;
-        case 0x47: name = "Rollen"; break;
+        case 0x2c: name = "Space"; break;
+        case 0x2d: name = "Sharp S / Question mark"; break;
+        case 0x2e: name = "Accent"; break;
+        case 0x2f: name = "U with umlaut"; break;
+        case 0x30: name = "Plus / Asterisk"; break;
+        case 0x31: case 0x32: name = "Hash / Apostrophe"; break;
+        case 0x33: name = "O with umlaut"; break;
+        case 0x34: name = "A with umlaut"; break;
+        case 0x35: name = "Caret / Degree"; break;
+        case 0x36: name = "Comma / Semicolon"; break;
+        case 0x37: name = "Period / Colon"; break;
+        case 0x38: name = "Minus / Underscore"; break;
+        case 0x39: name = "Caps Lock"; break;
+        case 0x46: name = "Print Screen"; break;
+        case 0x47: name = "Scroll Lock"; break;
         case 0x48: name = "Pause"; break;
-        case 0x49: name = "Einfg"; break;
-        case 0x4a: name = "Pos1"; break;
-        case 0x4b: name = "Bild auf"; break;
-        case 0x4c: name = "Entf"; break;
-        case 0x4d: name = "Ende"; break;
-        case 0x4e: name = "Bild ab"; break;
-        case 0x4f: name = "Pfeil rechts"; break;
-        case 0x50: name = "Pfeil links"; break;
-        case 0x51: name = "Pfeil ab"; break;
-        case 0x52: name = "Pfeil auf"; break;
-        case 0x64: name = "Kleiner / Groesser"; break;
-        case 0x65: name = "Kontextmenue"; break;
-        case 0xe0: name = "Strg links"; break;
-        case 0xe1: name = "Umschalt links"; break;
-        case 0xe2: name = "Alt links"; break;
-        case 0xe3: name = "Systemtaste links"; break;
-        case 0xe4: name = "Strg rechts"; break;
-        case 0xe5: name = "Umschalt rechts"; break;
+        case 0x49: name = "Insert"; break;
+        case 0x4a: name = "Home"; break;
+        case 0x4b: name = "Page Up"; break;
+        case 0x4c: name = "Delete"; break;
+        case 0x4d: name = "End"; break;
+        case 0x4e: name = "Page Down"; break;
+        case 0x4f: name = "Right Arrow"; break;
+        case 0x50: name = "Left Arrow"; break;
+        case 0x51: name = "Down Arrow"; break;
+        case 0x52: name = "Up Arrow"; break;
+        case 0x64: name = "Less than / Greater than"; break;
+        case 0x65: name = "Context Menu"; break;
+        case 0xe0: name = "Left Ctrl"; break;
+        case 0xe1: name = "Left Shift"; break;
+        case 0xe2: name = "Left Alt"; break;
+        case 0xe3: name = "Left System key"; break;
+        case 0xe4: name = "Right Ctrl"; break;
+        case 0xe5: name = "Right Shift"; break;
         case 0xe6: name = "Alt Gr"; break;
-        case 0xe7: name = "Systemtaste rechts"; break;
+        case 0xe7: name = "Right System key"; break;
         default: break;
     }
     if (name) std::snprintf(input.last_key, sizeof(input.last_key), "%s", name);
-    else std::snprintf(input.last_key, sizeof(input.last_key), "HID-Taste 0x%02X", static_cast<unsigned>(usage));
+    else std::snprintf(input.last_key, sizeof(input.last_key), "HID key 0x%02X", static_cast<unsigned>(usage));
 }
 
 void TypeAltGr(K380TextInput &input, std::uint8_t usage) {
@@ -233,10 +233,10 @@ void ReportConsumerKeys(K380TextInput &input, const std::uint8_t *report) {
     // Order of the thirteen Consumer page usages in this K380's descriptor.
     struct ConsumerKey { const char *name; unsigned usage; };
     constexpr ConsumerKey keys[]{
-        {"Zurueck", 0x0224}, {"Menue", 0x0040}, {"Startseite", 0x0223},
-        {"Tastaturlayout", 0x01ae}, {"Suchen", 0x0221}, {"Vorheriger Titel", 0x00b6},
-        {"Wiedergabe / Pause", 0x00cd}, {"Naechster Titel", 0x00b5}, {"Stumm", 0x00e2},
-        {"Leiser", 0x00ea}, {"Lauter", 0x00e9}, {"Ein/Aus", 0x0030}, {"Menue", 0x0040},
+        {"Back", 0x0224}, {"Menu", 0x0040}, {"Home", 0x0223},
+        {"Keyboard Layout", 0x01ae}, {"Search", 0x0221}, {"Previous Track", 0x00b6},
+        {"Play / Pause", 0x00cd}, {"Next Track", 0x00b5}, {"Mute", 0x00e2},
+        {"Volume Down", 0x00ea}, {"Volume Up", 0x00e9}, {"Power", 0x0030}, {"Menu", 0x0040},
     };
     const auto held = static_cast<std::uint16_t>((report[1] | (report[2] << 8)) & 0x1fff);
     const auto pressed = held & ~input.consumer_keys;
@@ -272,7 +272,7 @@ bool k380TextReport(K380TextInput *input, const std::uint8_t *report, std::size_
             const bool sleep = (report[1] & 1) != 0;
             if (sleep && !input->system_sleep) {
                 ++input->presses;
-                std::snprintf(input->last_key, sizeof(input->last_key), "Ruhezustand");
+                std::snprintf(input->last_key, sizeof(input->last_key), "Sleep");
                 SetKeyCode(*input, K380_SYSTEM_REPORT_ID, 0x01, 0x0082);
             }
             input->system_sleep = sleep;
