@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "k380_trace.hpp"
 
+#include <array>
 #include <cassert>
 #include <span>
 #include <string>
@@ -43,13 +44,13 @@ namespace {
     }
 
     void Acl(k380::PairingTrace &trace, bool incoming, std::span<const std::uint8_t> pdu,
-             unsigned handle = 0x12, unsigned boundary = 2) {
+             unsigned handle = 0x12, unsigned boundary = 2, k380::HidCapture capture = {}) {
         Bytes frame{0x02};
         Append16(frame, handle | (boundary << 12));
         Append16(frame, pdu.size());
         frame.insert(frame.end(), pdu.begin(), pdu.end());
         for (const auto byte : frame) {
-            trace.Feed(incoming, &byte, 1, Record, RecordHid);
+            trace.Feed(incoming, &byte, 1, Record, RecordHid, capture);
         }
     }
 
@@ -106,6 +107,89 @@ namespace {
         Acl(trace, true, L2cap(0x0044, {0xa1, 1, 2}));
         assert(hid_updates.size() == before);
     }
+
+    std::vector<Bytes> captured;
+    std::vector<std::pair<std::uint8_t, std::size_t>> unknown;
+
+    void ReceiveKeyboardReport(const std::uint8_t *report, std::size_t size) {
+        captured.emplace_back(report, report + size);
+    }
+
+    void ReceiveUnknownReport(std::uint8_t id, std::size_t size) {
+        unknown.emplace_back(id, size);
+    }
+
+    void TestKeyboardCapture() {
+        k380::PairingTrace trace;
+        const std::uint8_t link[]{0x04, 0x03, 0x0b, 0, 0x12, 0, 0xc2, 0xa9, 0x65, 0x35, 0x73, 0xf4, 1, 0};
+        trace.Feed(true, link, sizeof(link), Record, RecordHid);
+        Acl(trace, false, L2cap(1, {0x02, 0x08, 0x04, 0, 0x13, 0, 0x40, 0}));
+        Acl(trace, true, L2cap(1, {0x03, 0x08, 0x08, 0, 0x41, 0, 0x40, 0, 0, 0, 0, 0}));
+
+        const k380::HidCapture capture{1, ReceiveKeyboardReport};
+        const k380::HidCapture restarted{2, ReceiveKeyboardReport};
+        const auto report = L2cap(0x0040, {0xa1, 1, 0x02, 0, 0x04, 0, 0, 0, 0, 0});
+        Acl(trace, true, report);
+        Acl(trace, true, report, 0x33, 2, capture);
+        Acl(trace, true, L2cap(0x0040, {0xa1, 2, 0, 0, 0, 0, 0, 0, 0, 0}), 0x12, 2, capture);
+        Acl(trace, true, std::span(report).first(7), 0x12, 2, capture);
+        Acl(trace, true, std::span(report).subspan(7), 0x12, 1, restarted);
+        assert(captured.empty());
+        assert(hid_updates.back().second.input_reports == 3);
+
+        Acl(trace, true, std::span(report).first(7), 0x12, 2, restarted);
+        Acl(trace, true, std::span(report).subspan(7), 0x12, 1, restarted);
+        const Bytes expected{1, 0x02, 0, 0x04, 0, 0, 0, 0, 0};
+        assert(captured.size() == 1 && captured.front() == expected);
+
+        Acl(trace, true, L2cap(0x0040, {0xa1, 2, 0x40, 0}), 0x12, 2, restarted);
+        Acl(trace, true, L2cap(0x0040, {0xa1, 4, 1}), 0x12, 2, restarted);
+        assert(captured.size() == 3 && captured[1] == (Bytes{2, 0x40, 0}) && captured[2] == (Bytes{4, 1}));
+
+        const k380::HidCapture diagnostic{3, ReceiveKeyboardReport, ReceiveUnknownReport};
+        Acl(trace, true, L2cap(0x0040, {0xa1, 0xff, 0x12}), 0x12, 2, diagnostic);
+        const auto long_report=L2cap(0x0040, {0xa1, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        Acl(trace, true, std::span(long_report).first(6), 0x12, 2, diagnostic);
+        Acl(trace, true, std::span(long_report).subspan(6), 0x12, 1, diagnostic);
+        assert(captured.size() == 3 && unknown.size() == 2);
+        assert(unknown[0].first == 0xff && unknown[0].second == 2);
+        assert(unknown[1].first == 0x11 && unknown[1].second == 15);
+    }
+
+    std::vector<std::pair<K380ScanDevice, bool>> scan_hits;
+
+    void ReceiveScan(const K380ScanDevice &device, bool target) {
+        scan_hits.emplace_back(device, target);
+    }
+
+    void TestInquiryTrace() {
+        k380::PairingTrace trace;
+        events.clear();
+        const std::uint8_t inquiry[]{1, 1, 4, 5, 0x33, 0x8b, 0x9e, 8, 0};
+        trace.Feed(false, inquiry, sizeof(inquiry), Record);
+        const std::uint8_t result[]{4, 0x22, 29, 2, 1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0,
+                                    0xc2, 0xa9, 0x65, 0x35, 0x73, 0xf4, 0, 0, 0, 0, 0, 0, 0, 0};
+        trace.Feed(true, result, sizeof(result), Record, nullptr, {}, ReceiveScan);
+        assert(scan_hits.size() == 2);
+        assert(scan_hits[0].first.address[0] == 6 && !scan_hits[0].second);
+        assert(scan_hits[1].first.address[0] == 0xf4 && scan_hits[1].first.address[5] == 0xc2 && scan_hits[1].second);
+
+        std::array<std::uint8_t, 258> extended{4, 0x2f, 255, 1, 0xc2, 0xa9, 0x65, 0x35, 0x73, 0xf4};
+        const std::uint8_t names[]{4, 0x08, 'K', '3', '8', 5, 0x09, 'K', '3', '8', '0'};
+        std::copy(std::begin(names), std::end(names), extended.begin() + 18);
+        trace.Feed(true, extended.data(), extended.size(), Record, nullptr, {}, ReceiveScan);
+        assert(scan_hits.size() == 3 && scan_hits[2].first.complete_name && scan_hits[2].second);
+        assert(std::string(scan_hits[2].first.name) == "K380");
+
+        const std::uint8_t complete[]{4, 1, 1, 0};
+        trace.Feed(true, complete, sizeof(complete), Record);
+        trace.Feed(true, result, sizeof(result), Record, nullptr, {}, ReceiveScan);
+        assert(scan_hits.size() == 3);
+        assert(events.size() == 3);
+        assert(events[0].name == "HCI Inquiry command");
+        assert(events[1].name == "K380 responded to HCI Inquiry");
+        assert(events[2].name == "HCI Inquiry complete" && events[2].status == 0);
+    }
 }
 
 int main() {
@@ -151,4 +235,6 @@ int main() {
     assert(events[7].name == "Disconnection Complete reason" && events[7].status == 0x13);
     assert(events[8].name == "Switch IO Capability Reply" && events[8].io == 1 && events[8].auth == 3);
     TestHidTrace();
+    TestKeyboardCapture();
+    TestInquiryTrace();
 }

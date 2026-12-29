@@ -25,9 +25,10 @@ $moduleHeader = Get-Content -LiteralPath (Join-Path $upstreamRoot 'uartmitm_modu
 $moduleHeader = $moduleHeader.Replace('AMS_GET_SYSTEM_THREAD_PRIORITY(uart, IpcServer) - 1', 'AMS_GET_SYSTEM_THREAD_PRIORITY(socket, ResolverIpcServer) - 1')
 $moduleHeader = $moduleHeader.Replace('    DEFINE_MITM_MODULE_CLASS', "    void DeclareTraceUart();`n`n    DEFINE_MITM_MODULE_CLASS")
 [IO.File]::WriteAllText((Join-Path $traceSource 'uartmitm_module.hpp'), $moduleHeader)
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'k380_trace.hpp') -Destination $traceSource
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'hid_acl_trace.hpp') -Destination $traceSource
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'uart_port.cpp') -Destination $traceSource
+foreach ($file in @('k380_trace.hpp', 'hid_acl_trace.hpp', 'uart_port.cpp', 'input_bridge.hpp', 'input_bridge.cpp')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $traceSource
+}
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../include/keyboard_taco/k380_input.h') -Destination $traceSource
 
 $service = Get-Content -LiteralPath (Join-Path $upstreamRoot 'uart_mitm_service.hpp') -Raw
 $service = $service.Replace('#include "uart_mitm_logger.hpp"', '#include "k380_trace.hpp"')
@@ -55,7 +56,11 @@ if ([regex]::Matches($service, $oldPortState).Count -ne 1) {
 [IO.File]::WriteAllText((Join-Path $traceSource 'uart_mitm_service.hpp'), ($service -replace $oldPortState, ($newPortState + "`n")))
 
 $module = Get-Content -LiteralPath (Join-Path $upstreamRoot 'uartmitm_module.cpp') -Raw
-$module = $module.Replace('#include "uart_mitm_logger.hpp"', '')
+$module = $module.Replace('#include "uart_mitm_logger.hpp"', '#include "input_bridge.hpp"')
+$module = $module.Replace('            PortIndex_Mitm,', "            PortIndex_Mitm,`n            PortIndex_K380Input,")
+$module = $module.Replace('ServerManager<MaxServers, ServerOptions, MaxSessions>', 'ServerManager<PortIndex_Count, ServerOptions, MaxSessions>')
+$module = $module.Replace('        constexpr size_t MaxServers = 1;', '')
+$module = $module.Replace('            /* Acknowledge the mitm session. */', "            if (port_index == PortIndex_K380Input) {`n                R_RETURN(this->AcceptImpl(server, sf::CreateSharedObjectEmplaced<IK380InputService, K380InputService>()));`n            }`n`n            /* Acknowledge the mitm session. */")
 $module = $module.Replace('static constexpr size_t MaxDomains = 0;', 'static constexpr size_t MaxDomains = 4;')
 $module = $module.Replace('static constexpr size_t MaxDomainObjects = 0;', "static constexpr size_t MaxDomainObjects = 24;`n            static constexpr bool CanDeferInvokeRequest = false;`n            static constexpr bool CanManageMitmServers = true;")
 $module = $module.Replace('        ServerManager g_server_manager;', "        ServerManager g_server_manager;`n        Result g_uart_declaration;")
@@ -81,7 +86,7 @@ $module = $module.Substring(0, $start) + @'
             }
             return;
         }
-        LogPairing("=== KeyboardTaco HCI trace v3 for F4:73:35:65:A9:C2 ===", -1, -1, -1, -1);
+        LogPairing("=== KeyboardTaco HCI trace v6 for F4:73:35:65:A9:C2 ===", -1, -1, -1, -1);
         LogPairing("Early UART declaration", g_uart_declaration.GetValue(), -1, -1, -1);
 
         const auto result = g_server_manager.RegisterMitmServer<UartMitmService>(PortIndex_Mitm, UartMitmServiceName);
@@ -93,6 +98,12 @@ $module = $module.Substring(0, $start) + @'
             return;
         }
         LogPairing("UART registration complete", -1, -1, -1, -1);
+        os::NativeHandle input_port;
+        const auto input_result = svc::ManageNamedPort(std::addressof(input_port), K380_INPUT_SERVICE, 1);
+        if (R_SUCCEEDED(input_result)) {
+            g_server_manager.RegisterServer(PortIndex_K380Input, input_port);
+        }
+        LogPairing("K380 input service registration", input_result.GetValue(), -1, -1, -1);
         g_server_manager.LoopProcess();
     }
 }

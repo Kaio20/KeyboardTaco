@@ -3,12 +3,13 @@
 #include <stratosphere.hpp>
 #include "../amsmitm_fs_utils.hpp"
 #include "../amsmitm_initialization.hpp"
+#include "input_bridge.hpp"
 #include "uart_mitm_service.hpp"
 
 namespace ams::mitm::uart {
     namespace {
         constexpr char LogPath[] = "k380-pairing.log";
-        constexpr s64 LogSizeLimit = 64 * 1024;
+        constexpr s64 LogSizeLimit = 256 * 1024;
         constexpr size_t LogQueueCapacity = 32;
 
         struct LogLine {
@@ -88,6 +89,10 @@ namespace ams::mitm::uart {
 
         void LogHidCounts(k380::HidUpdate update, const k380::HidCounts &counts) {
             constexpr const char *names[]{"link_open", "interrupt_open", "interrupt_close", "link_close", "counts", "mode"};
+            if (update != k380::HidUpdate::Counters) {
+                SetK380InputChannel(counts.local_cid != 0 && counts.mode == 0 &&
+                                    update != k380::HidUpdate::ChannelClosed && update != k380::HidUpdate::LinkClosed);
+            }
             LogLine line{};
             if (update == k380::HidUpdate::Counters) {
                 line.snapshot_handle = counts.handle;
@@ -168,7 +173,8 @@ namespace ams::mitm::uart {
 
     Result UartPortService::Receive(sf::Out<u64> out_size, const sf::OutAutoSelectBuffer &data) {
         R_TRY(uartPortSessionReceive(&m_port, data.GetPointer(), data.GetSize(), out_size.GetPointer()));
-        m_trace.Feed(true, data.GetPointer(), std::min<u64>(data.GetSize(), out_size.GetValue()), LogPairing, LogHidCounts);
+        m_trace.Feed(true, data.GetPointer(), std::min<u64>(data.GetSize(), out_size.GetValue()),
+                     LogPairing, LogHidCounts, ActiveK380Capture(), ActiveClassicScan());
         R_SUCCEED();
     }
 

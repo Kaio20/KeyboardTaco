@@ -5,13 +5,16 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include "keyboard_taco/k380_text.h"
 
 #define DIRECTORY "sdmc:/switch/KeyboardTaco"
-#define VERSION "0.2.6"
+#define VERSION "0.3.0"
 #define NS_PER_SECOND 1000000000ULL
 
-static BtdrvAddress target={{0xf4,0x73,0x35,0x65,0xa9,0xc2}};
-static BtdrvAddress driver_target={{0xf4,0x73,0x35,0x65,0xa9,0xc2}};
+#define K380_ADDRESS {{0xf4,0x73,0x35,0x65,0xa9,0xc2}}
+static const BtdrvAddress k380_address=K380_ADDRESS;
+static BtdrvAddress target=K380_ADDRESS;
+static BtdrvAddress driver_target=K380_ADDRESS;
 static char target_name[64]="Logitech K380 (Vorgabe)";
 static FILE *logfile;
 static PadState pad;
@@ -71,6 +74,13 @@ static bool ensure_driver(void) {
     return driver_available;
 }
 
+static Result open_input_port(Service *service) {
+    Handle port=INVALID_HANDLE;
+    const Result rc=svcConnectToNamedPort(&port,K380_INPUT_SERVICE);
+    if (R_SUCCEEDED(rc)) serviceCreate(service,port);
+    return rc;
+}
+
 static void address_text(char text[18],BtdrvAddress address) {
     const u8 *b=address.address;
     snprintf(text,18,"%02X:%02X:%02X:%02X:%02X:%02X",
@@ -101,12 +111,16 @@ static u64 input(void) {
     return buttons;
 }
 
-static bool matches_target(BtdrvAddress address) {
+static bool same_address(BtdrvAddress address,BtdrvAddress expected) {
     BtdrvAddress reverse;
     for (size_t i=0;i<sizeof(reverse.address);++i)
-        reverse.address[i]=target.address[sizeof(reverse.address)-1-i];
-    return !memcmp(address.address,target.address,sizeof(address.address))||
+        reverse.address[i]=expected.address[sizeof(reverse.address)-1-i];
+    return !memcmp(address.address,expected.address,sizeof(address.address))||
            !memcmp(address.address,reverse.address,sizeof(address.address));
+}
+
+static bool matches_target(BtdrvAddress address) {
+    return same_address(address,target);
 }
 
 static void record_target(const char *operation,BtdrvAddress address) {
@@ -221,12 +235,13 @@ static TargetState hid_state(void) {
     return state==TargetUnknown&&mc_hid_connected?TargetPresent:state;
 }
 
-enum { MaxScanDevices=32, ScanPageSize=8 };
+enum { MaxScanDevices=32, ScanPageSize=8, ScanFound=1, ScanPaired=2, ScanHci=4 };
 
 typedef struct {
     BtdrvAddress address;
     char name[64];
     unsigned priority;
+    unsigned sources;
 } ScanDevice;
 
 static bool name_contains(const char *name,const char *keyword) {
@@ -236,29 +251,56 @@ static bool name_contains(const char *name,const char *keyword) {
     return false;
 }
 
-static void collect_device(ScanDevice devices[],size_t *count,const BtdrvEventInfo *event) {
+static void add_device(ScanDevice devices[],size_t *count,BtdrvAddress address,const char *name,unsigned sources) {
     const BtdrvAddress empty={0};
-    ScanDevice candidate={ .address=event->inquiry_device.v12.addr };
+    ScanDevice candidate={ .address=address, .sources=sources };
     if (!memcmp(candidate.address.address,empty.address,sizeof(empty.address))) return;
-    const char *name=event->inquiry_device.v12.name;
     for (size_t i=0;i<sizeof(candidate.name)-1&&name[i];++i) {
         const unsigned char c=(unsigned char)name[i];
         candidate.name[i]=c>=32&&c<=126?(char)c:'?';
     }
-    if (name_contains(candidate.name,"K380")) candidate.priority=2;
-    else if (name_contains(candidate.name,"Keyboard")) candidate.priority=1;
+    if (same_address(address,k380_address)) {
+        candidate.address=k380_address;
+        candidate.priority=3;
+    } else if (name_contains(candidate.name,"K380")) candidate.priority=2;
+    else if (name_contains(candidate.name,"Keyboard")||name_contains(candidate.name,"Tastatur")) candidate.priority=1;
 
     size_t lowest=0;
     for (size_t i=0;i<*count;++i) {
         if (!memcmp(candidate.address.address,devices[i].address.address,sizeof(candidate.address.address))) {
+            candidate.sources|=devices[i].sources;
             if (candidate.priority>devices[i].priority||(!devices[i].name[0]&&candidate.name[0]))
                 devices[i]=candidate;
+            else devices[i].sources=candidate.sources;
             return;
         }
         if (devices[i].priority<devices[lowest].priority) lowest=i;
     }
     if (*count<MaxScanDevices) devices[(*count)++]=candidate;
     else if (candidate.priority>devices[lowest].priority) devices[lowest]=candidate;
+}
+
+static void add_saved_keyboards(ScanDevice devices[],size_t *count) {
+    if (!manager_available) return;
+    BtmDeviceInfoV13 entries[ManagerListCapacity]={0};
+    const size_t capacity=btmGetServiceSession()->pointer_buffer_size/sizeof(entries[0]);
+    const size_t limit=capacity<manager_limit?capacity:manager_limit;
+    if (!limit) return;
+    s32 total=0;
+    const Result rc=btmGetDeviceInfo(BtmProfile_None,entries,limit,&total);
+    if (R_FAILED(rc)) {
+        result("Read saved Bluetooth keyboards",rc);
+        return;
+    }
+    for (s32 i=0;i<total&&i<(s32)limit;++i) {
+        char name[64];
+        snprintf(name,sizeof(name),"%.63s",entries[i].name);
+        const u8 *cod=entries[i].class_of_device.class_of_device;
+        const bool keyboard_class=(cod[1]&0x1f)==5&&(cod[0]&0x40)!=0;
+        if (same_address(entries[i].addr,k380_address)||keyboard_class||
+            name_contains(name,"Keyboard")||name_contains(name,"Tastatur"))
+            add_device(devices,count,entries[i].addr,name,ScanPaired);
+    }
 }
 
 static int compare_devices(const void *left,const void *right) {
@@ -270,6 +312,12 @@ static int compare_devices(const void *left,const void *right) {
     return memcmp(a->address.address,b->address.address,sizeof(a->address.address));
 }
 
+static const char *scan_source_label(unsigned sources) {
+    if (sources&ScanHci) return (sources&ScanPaired)?"HCI + gekoppelt":"HCI-Funk";
+    if (sources&ScanFound) return (sources&ScanPaired)?"Funk + gekoppelt":"Funk";
+    return (sources&ScanPaired)?"Gekoppelt":"Direktadresse";
+}
+
 static void choose_device(ScanDevice devices[],size_t count,bool target_seen) {
     qsort(devices,count,sizeof(devices[0]),compare_devices);
     size_t selected=0;
@@ -277,18 +325,18 @@ static void choose_device(ScanDevice devices[],size_t count,bool target_seen) {
     while (running) {
         if (redraw) {
             screen("Bluetooth-Geraet auswaehlen");
-            printf("  K380 und Keyboard zuerst. Pruefe Name und Adresse.\n");
+            printf("  Funktreffer und gespeicherte Tastaturen. K380 zuerst.\n");
             if (!target_seen)
-                printf("  Ziel fehlt in der Liste. Mit [B] zurueck, dann [R] direkt koppeln.\n");
+                printf("  Aktuelles Ziel hat bei der Funksuche nicht geantwortet.\n");
             printf("  [Steuerkreuz hoch/runter] Auswaehlen  [A] Uebernehmen  [B] Zurueck\n\n");
             const size_t first=selected/ScanPageSize*ScanPageSize;
             for (size_t i=first;i<count&&i<first+ScanPageSize;++i) {
                 char address[18];
                 address_text(address,devices[i].address);
-                printf("%s  %c %-40.40s %s" CONSOLE_RESET "\n",
+                printf("%s  %c %-33.33s %s  %s" CONSOLE_RESET "\n",
                        i==selected?CONSOLE_CYAN:CONSOLE_RESET,
                        i==selected?'>':' ',
-                       devices[i].name[0]?devices[i].name:"(Name unbekannt)",address);
+                       devices[i].name[0]?devices[i].name:"(Name unbekannt)",address,scan_source_label(devices[i].sources));
             }
             printf("\n  %zu von %zu Geraeten\n",selected+1,count);
             consoleUpdate(NULL);
@@ -302,7 +350,8 @@ static void choose_device(ScanDevice devices[],size_t count,bool target_seen) {
                      devices[selected].name[0]?devices[selected].name:"Name unbekannt");
             mc_hid_connected=false;
             record_target("Selected Bluetooth target",driver_target);
-            status(CONSOLE_GREEN,"Geraet ausgewaehlt. [R] startet die Kopplung.");
+            record("Selected Bluetooth sources: %s\n",scan_source_label(devices[selected].sources));
+            status(CONSOLE_GREEN,"Geraet ausgewaehlt. [R] koppelt, [X] verbindet.");
             return;
         }
         if (buttons&HidNpadButton_Up) {
@@ -317,6 +366,33 @@ static void choose_device(ScanDevice devices[],size_t count,bool target_seen) {
     status(CONSOLE_YELLOW,"Auswahl beendet. Ziel bleibt %s.",target_name);
 }
 
+static void show_inquiry_devices(ScanDevice devices[],size_t count,bool target_seen) {
+    add_saved_keyboards(devices,&count);
+    add_device(devices,&count,k380_address,"Logitech K380",0);
+    choose_device(devices,count,target_seen);
+}
+
+static bool read_hci_scan(Service *service,ScanDevice devices[],size_t *count) {
+    bool target_seen=false;
+    unsigned received=0;
+    for (u32 index=0;index<K380_SCAN_CAPACITY;++index) {
+        K380ScanDevice found={0};
+        const Result rc=serviceDispatchInOut(service,K380_INPUT_SCAN_READ,index,found);
+        if (R_FAILED(rc)) {
+            result("Read HCI Classic result",rc);
+            break;
+        }
+        if (!found.present) break;
+        BtdrvAddress address;
+        memcpy(address.address,found.address,sizeof(address.address));
+        target_seen|=matches_target(address);
+        ++received;
+        add_device(devices,count,address,found.name,ScanHci);
+    }
+    record("HCI Classic results: unique_devices=%u target_seen=%u\n",received,(unsigned)target_seen);
+    return target_seen;
+}
+
 static void inquiry(void) {
     open_mc_events();
     if (!ensure_driver()) return;
@@ -328,16 +404,21 @@ static void inquiry(void) {
     consoleUpdate(NULL);
 
     // UINT32_MAX tells libnx to request the driver's default service set.
+    ScanDevice devices[MaxScanDevices];
+    size_t count=0;
+    Service hci_scan={0};
+    Result hci_rc=open_input_port(&hci_scan);
+    if (R_SUCCEEDED(hci_rc)) hci_rc=serviceDispatch(&hci_scan,K380_INPUT_SCAN_BEGIN);
+    result("Begin HCI Classic scan",hci_rc);
     const Result start=btdrvStartInquiry(UINT32_MAX,10*NS_PER_SECOND);
     driver_result("btdrvStartInquiry",start);
     if (R_FAILED(start)) {
-        status(CONSOLE_RED,"Classic-Suche nicht gestartet (0x%08lX).",(unsigned long)start);
+        if (serviceIsActive(&hci_scan)) serviceClose(&hci_scan);
+        if (running) show_inquiry_devices(devices,0,false);
         return;
     }
 
     const u64 deadline=armGetSystemTick()+armNsToTicks(10*NS_PER_SECOND);
-    ScanDevice devices[MaxScanDevices];
-    size_t count=0;
     bool started_event=false, stopped_event=false;
     unsigned read_count=0;
     Result last_error=0;
@@ -356,7 +437,8 @@ static void inquiry(void) {
         }
         else {
             ++read_count;
-            if (type==BtdrvEventType_InquiryDevice) collect_device(devices,&count,&event);
+            if (type==BtdrvEventType_InquiryDevice)
+                add_device(devices,&count,event.inquiry_device.v12.addr,event.inquiry_device.v12.name,ScanFound);
             else if (type==BtdrvEventType_InquiryStatus) {
                 const u8 state=event.inquiry_status.v12.status;
                 if (state==BtdrvInquiryStatus_Started) started_event=true;
@@ -375,10 +457,9 @@ static void inquiry(void) {
     for (size_t i=0;i<count;++i) target_seen|=matches_target(devices[i].address);
     record("Inquiry channel=%s unique_devices=%zu successful_reads=%u target_seen=%u\n",
            mc_ready?"MissionControl":"native",count,read_count,(unsigned)target_seen);
-    if (running&&count) choose_device(devices,count,target_seen);
-    else if (!driver_available)
-        status(CONSOLE_YELLOW,"Treibersitzung waehrend der Suche geschlossen. [A] sucht erneut.");
-    else status(CONSOLE_YELLOW,"Keine Treffer bei der Classic-Suche. [A] sucht erneut.");
+    if (running&&R_SUCCEEDED(hci_rc)) target_seen|=read_hci_scan(&hci_scan,devices,&count);
+    if (serviceIsActive(&hci_scan)) serviceClose(&hci_scan);
+    if (running) show_inquiry_devices(devices,count,target_seen);
 }
 
 typedef enum {
@@ -647,7 +728,7 @@ static void key_screen(bool confirmed,unsigned presses,const char *last) {
     consoleUpdate(NULL);
 }
 
-static void test_keys(void) {
+static void test_system_keys(void) {
     static const char *const names[]={"A","Umschalt","Leertaste","Ruecktaste"};
     const TargetState state=hid_state();
     const bool confirmed=state==TargetPresent;
@@ -690,6 +771,122 @@ static void test_keys(void) {
     else
         status(confirmed?CONSOLE_GREEN:CONSOLE_YELLOW,"%u Testtasten empfangen. Verbindung zum Ziel %s.",
                presses,confirmed?"bestaetigt":"nicht bestaetigt");
+}
+
+static void raw_key_screen(const K380TextInput *text,bool channel_open,unsigned reports,unsigned decoded,const char *last_report) {
+    screen("3 / 3    K380 direkt testen");
+    printf("  %s\n",channel_open?"HID-Kanal verbunden.":"Warte auf den HID-Kanal der K380.");
+    printf("  QWERTZ. Pfeile bewegen den Cursor, Entf loescht rechts.\n\n");
+    printf("  Bluetooth-Reports   %u    Erkannt   %u    Tastendruecke   %u\n\n",
+           reports,decoded,k380TextPresses(text));
+    char preview[K380_TEXT_PREVIEW_CAPACITY];
+    const size_t cursor=k380TextConsolePreview(text,preview,sizeof(preview));
+    printf(CONSOLE_GREEN "%.*s" CONSOLE_CYAN "|" CONSOLE_GREEN "%s" CONSOLE_RESET "\n\n",
+           (int)cursor,preview,preview+cursor);
+    printf("  Letzte Taste: %s\n",k380TextLastKey(text));
+    printf("  HID-Tastencode  %s\n",k380TextLastCode(text));
+    printf("  Letzter Report  %s\n\n",last_report);
+    printf(CONSOLE_CYAN "  [B] " CONSOLE_RESET "Test beenden\n");
+    consoleUpdate(NULL);
+}
+
+static void test_raw_keys(void) {
+    Service service={0};
+    Result rc=open_input_port(&service);
+    if (R_FAILED(rc)) {
+        result("Connect K380 input port",rc);
+        status(CONSOLE_YELLOW,"K380-Eingabedienst fehlt. Starte das Hekate-Profil KeyboardTaco HCI Diagnose.");
+        return;
+    }
+    u32 version=0;
+    rc=serviceDispatchOut(&service,K380_INPUT_START_DIAGNOSTIC,version);
+    if (R_FAILED(rc)) rc=serviceDispatchOut(&service,K380_INPUT_START_EXTENDED,version);
+    if (R_FAILED(rc)) rc=serviceDispatchOut(&service,K380_INPUT_START,version);
+    if (R_FAILED(rc)||version<K380_INPUT_VERSION||version>K380_INPUT_DIAGNOSTIC_VERSION) {
+        result("Start K380 input session",rc);
+        serviceClose(&service);
+        status(CONSOLE_RED,"K380-Eingabedienst konnte nicht gestartet werden. App und HCI-Modul pruefen.");
+        return;
+    }
+
+    K380TextInput *text=k380TextCreate();
+    if (!text) {
+        serviceClose(&service);
+        status(CONSOLE_RED,"Tastaturtest konnte nicht gestartet werden.");
+        return;
+    }
+    record("Raw K380 input test: service_version=%u\n",(unsigned)version);
+    bool channel_open=false;
+    unsigned reports=0, decoded=0, dropped=0;
+    unsigned keyboard_reports=0, consumer_reports=0, system_reports=0, status_reports=0;
+    unsigned unknown_reports=0;
+    char last_report[80]="Warte auf HID-Reports";
+    raw_key_screen(text,channel_open,reports,decoded,last_report);
+    const u64 deadline=armGetSystemTick()+armNsToTicks(20*NS_PER_SECOND);
+    while (running&&armGetSystemTick()<deadline) {
+        if ((input()&HidNpadButton_B)||!running||appletGetFocusState()!=AppletFocusState_InFocus) break;
+        bool redraw=false;
+        for (unsigned i=0;i<32;++i) {
+            K380InputFrame frame={0};
+            rc=serviceDispatchOut(&service,K380_INPUT_READ,frame);
+            if (R_FAILED(rc)) break;
+            if (channel_open!=(frame.channel_open!=0)) {
+                channel_open=frame.channel_open!=0;
+                redraw=true;
+            }
+            if (frame.dropped) {
+                dropped+=frame.dropped;
+                k380TextReleaseKeys(text);
+            }
+            if (frame.kind==K380_INPUT_EMPTY) break;
+            if (frame.kind==K380_INPUT_RESET) k380TextReleaseKeys(text);
+            if (frame.kind==K380_INPUT_REPORT) {
+                ++reports;
+                const size_t size=version>=K380_INPUT_EXTENDED_VERSION?frame.report_size:K380_KEYBOARD_REPORT_SIZE;
+                const bool valid=size<=sizeof(frame.report)&&k380TextReport(text,frame.report,size);
+                snprintf(last_report,sizeof(last_report),"ID 0x%02X  %zu Byte%s",(unsigned)frame.report[0],size,
+                         valid?"":"  Format unbekannt");
+                if (valid) {
+                    ++decoded;
+                    switch (frame.report[0]) {
+                        case K380_KEYBOARD_REPORT_ID: ++keyboard_reports; break;
+                        case K380_CONSUMER_REPORT_ID: ++consumer_reports; break;
+                        case K380_SYSTEM_REPORT_ID: ++system_reports; break;
+                        case K380_DEVICE_STATUS_REPORT_ID: ++status_reports; break;
+                    }
+                }
+                redraw=true;
+            } else if (frame.kind==K380_INPUT_UNKNOWN_REPORT&&frame.report_size==3) {
+                ++reports;
+                ++unknown_reports;
+                const unsigned size=(unsigned)frame.report[1]|((unsigned)frame.report[2]<<8);
+                snprintf(last_report,sizeof(last_report),"ID 0x%02X  %u Byte  Format unbekannt",(unsigned)frame.report[0],size);
+                redraw=true;
+            }
+        }
+        if (R_FAILED(rc)) break;
+        if (redraw) raw_key_screen(text,channel_open,reports,decoded,last_report);
+        svcSleepThread(16000000);
+    }
+    serviceClose(&service);
+    const unsigned presses=k380TextPresses(text);
+    k380TextDestroy(text);
+    if (R_FAILED(rc)) result("Read K380 input session",rc);
+    record("Raw K380 test result: reports=%u decoded=%u presses=%u dropped=%u channel_open=%u\n",
+           reports,decoded,presses,dropped,(unsigned)channel_open);
+    record("Raw K380 report groups: keyboard=%u consumer=%u system=%u device_status=%u unknown=%u\n",
+           keyboard_reports,consumer_reports,system_reports,status_reports,unknown_reports);
+    if (R_FAILED(rc))
+        status(CONSOLE_YELLOW,"K380-Eingabedienst unterbrochen. %u Tastendruecke erkannt.",presses);
+    else if (reports&&!decoded)
+        status(CONSOLE_YELLOW,"%u HID-Reports empfangen. Das Tastenformat wurde nicht erkannt.",reports);
+    else
+        status(presses?CONSOLE_GREEN:CONSOLE_YELLOW,"K380 direkt: %u Tastendruecke aus %u Reports.",presses,reports);
+}
+
+static void test_keys(void) {
+    if (matches_target(k380_address)) test_raw_keys();
+    else test_system_keys();
 }
 
 static void menu(void) {

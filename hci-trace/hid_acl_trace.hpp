@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include "k380_input.h"
+
 namespace k380 {
 
 constexpr std::uint16_t ReadLe16(const std::uint8_t *bytes) {
@@ -23,6 +25,12 @@ struct HidCounts {
 
 enum class HidUpdate { LinkOpened, ChannelOpened, ChannelClosed, LinkClosed, Counters, Mode };
 using HidLog = void (*)(HidUpdate, const HidCounts &);
+
+struct HidCapture {
+    std::uint64_t session = 0;
+    void (*receive)(const std::uint8_t *report, std::size_t size) = nullptr;
+    void (*unknown)(std::uint8_t id, std::size_t size) = nullptr;
+};
 
 class HidAclTrace {
 public:
@@ -45,7 +53,7 @@ public:
         }
     }
 
-    void FeedPacket(bool incoming, const std::uint8_t *bytes, std::size_t size) {
+    void FeedPacket(bool incoming, const std::uint8_t *bytes, std::size_t size, HidCapture capture = {}) {
         auto &pdu = pdus[incoming];
         if (!pdu.active) {
             return;
@@ -64,12 +72,26 @@ public:
         const auto length = ReadLe16(pdu.header);
         const auto cid = ReadLe16(pdu.header + 2);
         if (size > length - pdu.received) {
-            pdu.active = false;
+            pdu = {};
             return;
         }
         if (size != 0 && pdu.received == 0 && incoming && counts.local_cid != 0 && cid == counts.local_cid) {
-            // Save only the HIDP transaction header. Skip all report data.
             pdu.hid_header = bytes[0];
+            if (capture.receive != nullptr && counts.mode == 0 && pdu.hid_header == 0xa1 &&
+                length > 1 && (length <= 1 + sizeof(pdu.report) || capture.unknown != nullptr)) {
+                pdu.capture_session = capture.session;
+            }
+        }
+        if (pdu.capture_session != 0) {
+            if (capture.session != pdu.capture_session) {
+                std::memset(pdu.report, 0, sizeof(pdu.report));
+                pdu.capture_session = 0;
+            } else if (size != 0) {
+                const auto skip = pdu.received == 0 ? 1u : 0u;
+                const auto offset = pdu.received + skip - 1;
+                const auto keep = length <= 1 + sizeof(pdu.report) ? sizeof(pdu.report) : 1;
+                if (offset < keep) std::memcpy(pdu.report + offset, bytes + skip, std::min(size - skip, keep - offset));
+            }
         }
         if (cid == SignallingCid && pdu.received < sizeof(pdu.signalling)) {
             const auto captured = std::min(size, sizeof(pdu.signalling) - pdu.received);
@@ -80,7 +102,7 @@ public:
         pdu.received += size;
     }
 
-    void EndPacket(bool incoming, HidLog log) {
+    void EndPacket(bool incoming, HidLog log, HidCapture capture = {}) {
         auto &pdu = pdus[incoming];
         if (!pdu.active || pdu.header_size != sizeof(pdu.header) || pdu.received != ReadLe16(pdu.header)) {
             return;
@@ -93,9 +115,17 @@ public:
                 ++counts.interrupt_pdus;
                 if (counts.mode == 0 && pdu.received > 1 && pdu.hid_header == 0xa1) {
                     ++counts.input_reports;
+                    if (pdu.capture_session != 0 && pdu.capture_session == capture.session && capture.receive != nullptr) {
+                        if (k380InputReportSize(pdu.report[0]) == pdu.received - 1) {
+                            capture.receive(pdu.report, pdu.received - 1);
+                        } else if (capture.unknown != nullptr) {
+                            capture.unknown(pdu.report[0], pdu.received - 1);
+                        }
+                    }
                 }
             }
         }
+        std::memset(pdu.report, 0, sizeof(pdu.report));
         if (cid == SignallingCid) {
             ReadSignalling(incoming, pdu.signalling, std::min(pdu.received, sizeof(pdu.signalling)), log);
         }
@@ -112,8 +142,10 @@ private:
     struct Pdu {
         std::uint8_t header[4]{};
         std::uint8_t signalling[128]{};
+        std::uint8_t report[K380_KEYBOARD_REPORT_SIZE]{};
         std::size_t header_size = 0;
         std::size_t received = 0;
+        std::uint64_t capture_session = 0;
         std::uint8_t hid_header = 0;
         bool active = false;
     };

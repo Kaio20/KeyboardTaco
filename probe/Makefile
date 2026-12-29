@@ -10,6 +10,7 @@ ifeq ($(strip $(DEVKITA64)),)
 DEVKITA64 := $(DEVKITPRO)/devkitA64
 endif
 CC := $(DEVKITA64)/bin/aarch64-none-elf-gcc
+CXX := $(DEVKITA64)/bin/aarch64-none-elf-g++
 ELF2NRO := $(DEVKITPRO)/tools/bin/elf2nro
 NACPTOOL := $(DEVKITPRO)/tools/bin/nacptool
 LIBNX := $(DEVKITPRO)/libnx
@@ -26,11 +27,17 @@ KeyboardTacoProbe.nacp:
 KeyboardTacoProbe.nro: KeyboardTacoProbe.elf KeyboardTacoProbe.nacp
 	$(ELF2NRO) $< $@ --nacp=KeyboardTacoProbe.nacp
 
-KeyboardTacoClassic.elf: classic.c
-	$(CC) $(CFLAGS) $< $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) -lnx -o $@
+classic.o: classic.c ../include/keyboard_taco/k380_text.h ../include/keyboard_taco/k380_input.h
+	$(CC) $(CFLAGS) -I../include -c $< -o $@
+
+k380_text.o: ../src/k380_text.cpp ../include/keyboard_taco/k380_text.h ../include/keyboard_taco/k380_input.h ../include/keyboard_taco.hpp
+	$(CXX) $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu++17 -I../include -c $< -o $@
+
+KeyboardTacoClassic.elf: classic.o k380_text.o
+	$(CXX) $^ $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) -lnx -o $@
 
 KeyboardTacoClassic.nacp: Makefile
-	$(NACPTOOL) --create "KeyboardTaco Classic" "TacoMD" "0.2.6" $@
+	$(NACPTOOL) --create "KeyboardTaco Classic" "TacoMD" "0.3.0" $@
 
 KeyboardTacoClassic.nro: KeyboardTacoClassic.elf KeyboardTacoClassic.nacp
 	$(ELF2NRO) $< $@ --nacp=KeyboardTacoClassic.nacp
@@ -38,4 +45,4 @@ endif
 
 clean:
 	rm -f KeyboardTacoProbe.elf KeyboardTacoProbe.nacp KeyboardTacoProbe.nro KeyboardTacoProbe.map
-	rm -f KeyboardTacoClassic.elf KeyboardTacoClassic.nacp KeyboardTacoClassic.nro KeyboardTacoClassic.map
+	rm -f KeyboardTacoClassic.elf KeyboardTacoClassic.nacp KeyboardTacoClassic.nro KeyboardTacoClassic.map classic.o k380_text.o

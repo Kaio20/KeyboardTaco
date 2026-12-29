@@ -3,3 +3,5 @@ probe/*.elf
 probe/*.nro
 probe/*.nacp
 probe/*.map
+probe/*.o
+build/k380-live-input/
