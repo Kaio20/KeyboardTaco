@@ -2,7 +2,7 @@
 
 <img src="assets/keyboardtaco-logo.svg" alt="KeyboardTaco logo with a taco in front of a keyboard" width="104">
 
-KeyboardTaco Classic connects a Logitech K380 (model **Y-R0056**, Bluetooth Classic) directly to a Nintendo Switch. It shows live text, key names and HID usage codes inside the app. The interface is English and the text preview uses the German QWERTZ layout.
+KeyboardTaco Classic connects a bluetooth keyboard (tested here with Logitech K380 (model **Y-R0056**, Bluetooth Classic)) directly to a Nintendo Switch. It shows live text, key names and HID usage codes inside the app. The interface is English and the text preview uses the German QWERTZ layout (as this is my Model). This is a vibecoded app just fyi!
 
 ## Requirements
 
