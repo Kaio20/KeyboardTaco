@@ -4,10 +4,11 @@ param(
     [string] $KeyboardAddress,
     [string] $Profile = 'Atmosphere emuMMC',
     [string] $MissionControlArchive,
-    [string] $PayloadDirectory = (Join-Path $PSScriptRoot 'payload')
+    [string] $PayloadDirectory
 )
 
 $ErrorActionPreference = 'Stop'
+if (!$PayloadDirectory) { $PayloadDirectory = Join-Path $PSScriptRoot 'payload' }
 $root = (Resolve-Path -LiteralPath $SdRoot).Path
 $bootPath = 'bootloader/hekate_ipl.ini'
 $appDir = 'switch/KeyboardTaco'

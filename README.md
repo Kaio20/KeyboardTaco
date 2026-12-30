@@ -1,5 +1,7 @@
 # KeyboardTaco
 
+<img src="assets/keyboardtaco-logo.svg" alt="KeyboardTaco logo with a taco in front of a keyboard" width="104">
+
 KeyboardTaco Classic connects a Logitech K380 (model **Y-R0056**, Bluetooth Classic) directly to a Nintendo Switch. It shows live text, key names and HID usage codes inside the app. The interface is English and the text preview uses the German QWERTZ layout.
 
 ## Requirements
@@ -17,7 +19,7 @@ KeyboardTaco's first-generation Switch setup supports **Bluetooth Classic HID ke
 
 ## Find the keyboard's Bluetooth MAC address on Windows 11
 
-1. On the K380, hold a free **Easy-Switch** key for about three seconds until its LED flashes quickly.
+1. On the K380, hold a free **Pair Button** (one of the three numbered buttons) for about three seconds until its LED flashes quickly.
 2. On the PC, open **Settings > Bluetooth & devices > Add device > Bluetooth** and select **Keyboard K380**. If Windows shows a number, type it on the K380 and press **Enter**.
 3. Open **Device Manager**, expand **Bluetooth**, and open the properties of **Keyboard K380**. Go to **Details > Device instance path**. Find the 12 hexadecimal digits after `BTHENUM\DEV_`. For example, `BTHENUM\DEV_021122334455\...` gives the address `02:11:22:33:44:55`. Use the keyboard entry.
 4. If the Device Manager entry is hard to find, run this in **Windows PowerShell** and find the row named **Keyboard K380**. [Microsoft Get-PnpDevice documentation](https://learn.microsoft.com/powershell/module/pnpdevice/get-pnpdevice)
@@ -48,7 +50,7 @@ Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters\Device
     } | Format-Table -AutoSize
 ```
 
-Keep the Windows pairing on its current Easy-Switch slot. Pick a different slot for the Switch. After getting the address, the keyboard connects directly to the Switch and no PC is needed while you type.
+Keep the Windows pairing on its current numbered slot. Pick a different slot for the Switch. After getting the address, the keyboard connects directly to the Switch and no PC is needed while you type.
 
 ## Set up from the Switch
 
@@ -56,11 +58,11 @@ Keep the Windows pairing on its current Easy-Switch slot. Pick a different slot 
 2. If the card already has MissionControl 0.16.2, launch KeyboardTaco Classic in emuMMC. Otherwise, extract the official MissionControl 0.16.2 ZIP into `/switch/KeyboardTaco/missioncontrol/`, so its `atmosphere/` and `config/` folders are inside that directory. Setup can install verified files from this local copy. Use the Windows installer to update or replace a conflicting MissionControl installation.
 3. The first launch opens **KeyboardTaco setup** when the address or HCI service is missing. **L** opens the same screen later. Press **Y** to type and save the K380 address with the on-screen keyboard.
 4. Verify the Hekate profile shown and press **A** to install pending files. Setup chooses **Atmosphere emuMMC** when it is eligible, or the only eligible entry with `emummcforce=1`. If the choice is ambiguous, use the Windows installer with `-Profile`.
-5. Reboot into the profile shown and return to KeyboardTaco. Hekate loads the KIP at boot. Setup backs up any replaced files to `/KeyboardTaco-backups/`.
+5. If setup asks you to restart, restart your console. If Hekate opens, select the profile shown in setup. Hekate loads the KIP at boot. When **L** shows **Installed and running**, you can start using the keyboard. Setup backs up any replaced files to `/KeyboardTaco-backups/`.
 
 ## Install from Windows
 
-1. Shut down the Switch and mount its SD card on the PC. Extract `KeyboardTaco-v0.4.1.zip`. Open PowerShell in the extracted folder. If Windows blocks the downloaded script, verify the ZIP against `SHA256SUMS.txt` and run `Unblock-File -LiteralPath .\Install-KeyboardTaco.ps1`.
+1. Shut down the Switch and mount its SD card on the PC. Extract `KeyboardTaco-v0.4.2.zip`. Open PowerShell in the extracted folder. If Windows blocks the downloaded script, verify the ZIP against `SHA256SUMS.txt` and run `Unblock-File -LiteralPath .\Install-KeyboardTaco.ps1`.
 2. Replace the example drive and address and run the installer. Add `-WhatIf` to validate the prerequisites and preview the changes.
 
    ```powershell
@@ -74,12 +76,12 @@ Keep the Windows pairing on its current Easy-Switch slot. Pick a different slot 
 
 ## Pair and test
 
-1. Check that the **Target** displayed in KeyboardTaco matches the K380's address. Hold the Easy-Switch slot you reserved for the Switch until its LED flashes quickly.
+1. Check that the **Target** displayed in KeyboardTaco matches the K380's address. Hold the **Pair Button** you reserved for the Switch until its LED flashes quickly.
 2. Press **R** on the controller to pair with that target. If a number appears, type it on the K380 and press **Enter**. Press **A** when the screen specifically requests controller confirmation. The Bluetooth stack chooses the pairing method, so a connection can succeed without displaying a number.
-3. The test opens when the link connects. Type a few letters, then try **Shift**, **Backspace**, **Delete** and **Fn** combinations. Watch **Key presses**, **Last key** and **HID usage**. The Fn key and Easy-Switch keys are handled on the keyboard and may only produce a report when used as part of a shortcut.
-4. **B** returns to the menu. **X** reconnects a paired keyboard and opens the test. **Y** opens the test separately. **A** in the main menu scans for nearby Classic devices. In scan results, **HCI scan** means the device replied over the radio. **Configured address** means you can try direct pairing even without a reply.
+3. The test opens when the link connects. Type a few letters, then try **Shift**, **Backspace**, **Delete** and **Fn** combinations. Watch **Key presses**, **Last key** and **HID usage**. The keyboard handles Fn and the numbered Pair Buttons locally.
+4. **B** returns to the menu. **X** (**Reconnect paired keyboard**) uses the saved pairing and opens the test. Use **R** to pair the keyboard for the first time or pair it again. **Y** opens the test separately. **A** scans for nearby Classic devices. In scan results, **HCI scan** means the device replied over the radio. **Configured address** means you can try direct pairing even without a reply.
 
-The HCI module reads `address.txt` at boot. Reboot into emuMMC after changing it. If the test says the K380 input service is unavailable, check your Hekate boot entry and look for the v7 startup marker in `/atmosphere/k380-pairing.log`. App logs are in `/switch/KeyboardTaco/classic-probe.log`. The app log may include the Bluetooth address. The direct input test keeps typed text in memory and writes report and key counts to the log.
+The HCI module reads `address.txt` at boot. Restart your console after changing the address. If the test says the K380 input service is unavailable, check your Hekate boot entry and look for the v7 startup marker in `/atmosphere/k380-pairing.log`. App logs are in `/switch/KeyboardTaco/classic-probe.log`. The app log may include the Bluetooth address. The direct input test keeps typed text in memory and writes report and key counts to the log.
 
 KeyboardTaco supplies K380 input to its own app and to homebrew that connects to the local `ktaco:in` service. See the [integration guide](INTEGRATION.md) for session handling, version negotiation and integration with existing input.
 
@@ -91,14 +93,14 @@ To disable the module, shut down the Switch and remove `kip1=switch/KeyboardTaco
 
 Prepare the dependencies once, then disconnect from the network and build from local files:
 
-- Keep a copy of the v0.4.1 project source and `KeyboardTaco-offline-sources-v0.4.1.zip`. The ZIP contains pristine Atmosphere 1.12.2 and libnx source archives and the historical UART sources required by the port. [Atmosphere source](https://github.com/Atmosphere-NX/Atmosphere/tree/1.12.2), [pinned libnx source](https://github.com/switchbrew/libnx/tree/b156b4774fb2df7b93402169509266da7547fc4c), [UART source](https://git.niklascfw.de/OmniNX/Atmosphere/tree/c9dd93687bbc2838150c0d965d8ada3c5cfea0c1/stratosphere/ams_mitm/source/uart_mitm)
+- Keep `KeyboardTaco-source-v0.4.2.zip` and `KeyboardTaco-offline-sources-v0.4.2.zip`. The first archive contains KeyboardTaco's source and build script. The second contains pristine Atmosphere 1.12.2 and libnx source archives and the historical UART sources required by the port. [Atmosphere source](https://github.com/Atmosphere-NX/Atmosphere/tree/1.12.2), [pinned libnx source](https://github.com/switchbrew/libnx/tree/b156b4774fb2df7b93402169509266da7547fc4c), [UART source](https://git.niklascfw.de/OmniNX/Atmosphere/tree/c9dd93687bbc2838150c0d965d8ada3c5cfea0c1/stratosphere/ams_mitm/source/uart_mitm)
 - Install devkitPro's Windows MSYS2 environment with GNU Make, Python 3, `switch-dev`, `switch-glm` and `switch-libjpeg-turbo`. The NRO was built with **libnx 4.12.0**. Keep this libnx installation locally and pass its directory with `-ClassicLibnx` if it is separate. The script builds the older, pinned libnx revision for the KIP in an isolated workspace. [devkitPro setup](https://devkitpro.org/wiki/Getting_Started)
 - Use a project and toolchain path without spaces, as required by the upstream Makefiles. The toolchain is installed separately.
 
 Run from the project source directory. Use `-DevkitPro` and `-Bash` if your installation uses a different path.
 
 ```powershell
-.\Build-Offline.ps1 -SourceBundle 'C:\Downloads\KeyboardTaco-offline-sources-v0.4.1.zip'
+.\Build-Offline.ps1 -SourceBundle 'C:\Downloads\KeyboardTaco-offline-sources-v0.4.2.zip'
 ```
 
 Both binaries are written to `build/release/payload/`. To install your local build, run the installer from the source directory with `-PayloadDirectory .\build\release\payload`. The build script executes against local files and does not fetch dependencies.
@@ -108,3 +110,5 @@ The BLE probe in `probe/main.c` remains available for development via `make prob
 ## Source and licenses
 
 The application and HCI integration sources are in this repository. The HCI port uses Atmosphere's GPL-2.0-only sources and the UART sources in the offline bundle. See [LICENSE](LICENSE) and the license files supplied with the upstream archives.
+
+The logo combines Microsoft's Fluent Emoji keyboard and taco artwork under the MIT license. [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) · [License notice](assets/fluent-emoji-LICENSE.txt)

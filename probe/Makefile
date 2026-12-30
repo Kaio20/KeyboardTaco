@@ -15,6 +15,7 @@ ELF2NRO := $(DEVKITPRO)/tools/bin/elf2nro
 NACPTOOL := $(DEVKITPRO)/tools/bin/nacptool
 OBJCOPY := $(DEVKITA64)/bin/aarch64-none-elf-objcopy
 LIBNX := $(DEVKITPRO)/libnx
+CLASSIC_ICON := ../assets/keyboardtaco-icon.jpg
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft
 CFLAGS := -O2 -g -Wall -Wextra -std=gnu11 $(ARCH) -fPIE -ffunction-sections -D__SWITCH__ -I$(LIBNX)/include
 LDFLAGS := -specs=$(LIBNX)/switch.specs $(ARCH) -L$(LIBNX)/lib
@@ -58,10 +59,10 @@ KeyboardTacoClassic.elf: classic.o k380_text.o setup.o setup_ini.o $(SETUP_ASSET
 	$(CXX) $(filter %.o,$^) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) -lnx -o $@
 
 KeyboardTacoClassic.nacp: Makefile
-	$(NACPTOOL) --create "KeyboardTaco Classic" "TacoMD" "0.4.1" $@
+	$(NACPTOOL) --create "KeyboardTaco Classic" "TacoMD" "0.4.2" $@
 
-KeyboardTacoClassic.nro: KeyboardTacoClassic.elf KeyboardTacoClassic.nacp
-	$(ELF2NRO) $< $@ --nacp=KeyboardTacoClassic.nacp
+KeyboardTacoClassic.nro: KeyboardTacoClassic.elf KeyboardTacoClassic.nacp $(CLASSIC_ICON)
+	$(ELF2NRO) $< $@ --nacp=KeyboardTacoClassic.nacp --icon=$(CLASSIC_ICON)
 endif
 
 clean:

@@ -10,7 +10,7 @@
 #include "setup.h"
 
 #define DIRECTORY "sdmc:/switch/KeyboardTaco"
-#define VERSION "0.4.1"
+#define VERSION "0.4.2"
 #define NS_PER_SECOND 1000000000ULL
 
 static BtdrvAddress k380_address;
@@ -69,7 +69,7 @@ static void status(const char *color,const char *fmt, ...) {
     va_start(args,fmt);
     vsnprintf(status_text,sizeof(status_text),fmt,args);
     va_end(args);
-    record("Ergebnis: %s\n",status_text);
+    record("Result: %s\n",status_text);
 }
 
 static void close_driver(void) {
@@ -374,7 +374,7 @@ static void choose_device(ScanDevice devices[],size_t count,bool target_seen) {
             mc_hid_connected=false;
             record_target("Selected Bluetooth target",driver_target);
             record("Selected Bluetooth sources: %s\n",scan_source_label(devices[selected].sources));
-            status(CONSOLE_GREEN,"Device selected. [R] Pair, [X] Connect.");
+            status(CONSOLE_GREEN,"Device selected. [R] Pair, [X] Reconnect.");
             return;
         }
         if (buttons&HidNpadButton_Up) {
@@ -423,7 +423,7 @@ static void inquiry(void) {
     const bool mc_ready=eventActive(&mc_core_event);
     if (mc_ready) (void)eventWait(&mc_core_event,0);
     screen("Scan for Bluetooth devices");
-    printf("  Hold a free Easy-Switch key until its LED flashes fast.\n\n");
+    printf("  Hold a free Pair Button until its LED flashes fast.\n\n");
     printf(CONSOLE_CYAN "  [B] " CONSOLE_RESET "Stop scan and show results\n");
     consoleUpdate(NULL);
 
@@ -682,7 +682,7 @@ static bool pair_target(bool *hid_requested) {
     }
     if (cancelled||!running) status(CONSOLE_YELLOW,"Pairing cancelled.");
     else if (paired==TargetPresent)
-        status(CONSOLE_YELLOW,"A saved pairing exists. Press [X] to connect.");
+        status(CONSOLE_YELLOW,"A saved pairing exists. Press [X] to reconnect.");
     else if (paired==TargetUnknown)
         status(CONSOLE_YELLOW,"Pairing status unknown. See classic-probe.log.");
     else
@@ -735,7 +735,7 @@ static bool connect_target(bool hid_requested) {
     }
     status(CONSOLE_YELLOW,state==TargetUnknown?
            "Connection status unknown. Press [X] to retry.":
-           "Keyboard disconnected. [X] Retry connection, [R] Pair.");
+           "Keyboard disconnected. [X] Reconnect, [R] Pair.");
     return false;
 }
 
@@ -920,6 +920,13 @@ static bool hci_available(void) {
     return true;
 }
 
+static const char *setup_state(const KtSetupPlan *plan,const char *error,bool hci_running) {
+    if (error) return "Check setup";
+    if (!k380_configured||plan->boot_changes) return "Action needed";
+    if (setup_reboot_pending||!hci_running) return "Installed - restart your console";
+    return "Installed and running";
+}
+
 static void edit_keyboard_address(void) {
     SwkbdConfig keyboard;
     const Result created=swkbdCreate(&keyboard,0);
@@ -950,7 +957,7 @@ static void edit_keyboard_address(void) {
     } else if (ktSetupSaveAddress(address)) {
         load_keyboard_address();
         setup_reboot_pending=true;
-        status(CONSOLE_GREEN,"Address saved. Reboot after finishing setup.");
+        status(CONSOLE_GREEN,"Address saved.");
     } else {
         status(CONSOLE_RED,"Could not save the keyboard address to the SD card.");
     }
@@ -963,19 +970,27 @@ static void first_run_setup(void) {
     while (running) {
         if (redraw) {
             error=ktSetupPlan(&plan);
+            const bool hci_running=hci_available();
+            const bool installed=!error&&k380_configured&&!plan.boot_changes;
+            const bool needs_restart=installed&&(setup_reboot_pending||!hci_running);
+            const char *state=setup_state(&plan,error,hci_running);
+            record("Setup status: %s (address=%u, hci_running=%u, SD_changes=%u)\n",state,
+                   (unsigned)k380_configured,(unsigned)hci_running,(unsigned)plan.boot_changes);
             screen("KeyboardTaco setup");
             if (status_text[0]) printf("  %s%s" CONSOLE_RESET "\n\n",status_color,status_text);
+            printf("  %sSetup: %s" CONSOLE_RESET "\n",installed&&!needs_restart?CONSOLE_GREEN:CONSOLE_YELLOW,state);
             printf("  Keyboard address: %s\n",k380_configured?"saved":"required");
-            printf("  HCI input service: %s\n",hci_available()?"running":"waiting for an emuMMC boot");
+            printf("  HCI input service: %s\n",hci_running?"running":"inactive");
             if (error) printf("  %s\n",error);
             else {
                 printf("  Hekate profile: %s\n",plan.profile.name);
                 printf("  MissionControl 0.16.2: %s\n",plan.install_missioncontrol?"ready to install":"installed");
-                printf("  HCI module: %s\n",plan.boot_changes?"SD changes pending":"prepared on the SD card");
+                if (needs_restart) printf("  If Hekate appears, select the profile above.\n");
+                else if (installed) printf("  No restart needed.\n");
             }
             printf("\n  [Y] Enter or change the keyboard address\n");
             if (!error&&plan.boot_changes&&k380_configured)
-                printf("  [A] Install the pending files for this emuMMC profile\n");
+                printf("  [A] Install setup files\n");
             printf("  [B] Return to main menu  [+] Exit\n");
             consoleUpdate(NULL);
             redraw=false;
@@ -990,7 +1005,7 @@ static void first_run_setup(void) {
             if (install_error) status(CONSOLE_RED,"%s",install_error);
             else {
                 setup_reboot_pending=true;
-                status(CONSOLE_GREEN,"Setup complete. Reboot into the emuMMC profile shown below.");
+                status(CONSOLE_GREEN,"Setup files saved.");
             }
             redraw=true;
         }
@@ -999,18 +1014,19 @@ static void first_run_setup(void) {
 }
 
 static void menu(void) {
+    KtSetupPlan plan;
+    const char *setup_error=ktSetupPlan(&plan);
+    const bool hci_running=hci_available();
     screen("Pair and test a Bluetooth keyboard");
     if (status_text[0]) printf("  %s%s" CONSOLE_RESET "\n\n",status_color,status_text);
     if (!k380_configured)
-        printf("  Set the K380 address in /switch/KeyboardTaco/address.txt.\n\n");
-    if (setup_reboot_pending)
-        printf("  Reboot into emuMMC to apply your setup changes.\n\n");
-    printf(CONSOLE_CYAN "  [L] " CONSOLE_RESET "Setup and keyboard address\n");
+        printf("  Press [L], then [Y], to enter the keyboard address.\n\n");
+    printf(CONSOLE_CYAN "  [L] " CONSOLE_RESET "Setup: %s\n\n",setup_state(&plan,setup_error,hci_running));
     if (hosversionAtLeast(13,0,0)) {
-        printf("  Hold a free Easy-Switch key until its LED flashes fast.\n");
+        printf("  To pair, hold a free Pair Button until its LED flashes fast.\n");
         printf(CONSOLE_CYAN "  [A] " CONSOLE_RESET "Scan for and select a Bluetooth device\n");
-        printf(CONSOLE_CYAN "  [R] " CONSOLE_RESET "Pair with the selected device\n");
-        printf(CONSOLE_CYAN "  [X] " CONSOLE_RESET "Connect and test a paired keyboard\n");
+        printf(CONSOLE_CYAN "  [R] " CONSOLE_RESET "Pair selected keyboard\n");
+        printf(CONSOLE_CYAN "  [X] " CONSOLE_RESET "Reconnect paired keyboard\n");
     } else {
         printf("  Classic scanning and pairing require firmware 13.0.0 or later.\n");
     }
@@ -1059,7 +1075,7 @@ int main(void) {
         if (buttons&HidNpadButton_L) {
             first_run_setup();
         } else if (setup_reboot_pending&&(buttons&(HidNpadButton_R|HidNpadButton_X|HidNpadButton_Y))) {
-            status(CONSOLE_YELLOW,"Reboot into emuMMC to apply the keyboard setup.");
+            status(CONSOLE_YELLOW,"Restart your console to apply the setup changes.");
         } else if (hosversionAtLeast(13,0,0)&&(buttons&HidNpadButton_A)) {
             if (ensure_driver()) inquiry();
         } else if (hosversionAtLeast(13,0,0)&&(buttons&HidNpadButton_R)) {

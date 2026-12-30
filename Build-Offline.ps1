@@ -5,10 +5,11 @@ param(
     [string] $Bash = 'C:\devkitPro\msys2\usr\bin\bash.exe',
     [string] $ClassicLibnx,
     [ValidateRange(1, 32)] [int] $Jobs = 4,
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot 'build/release/payload')
+    [string] $OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot 'build/release/payload' }
 $SourceBundle = (Resolve-Path -LiteralPath $SourceBundle).Path
 $DevkitPro = (Resolve-Path -LiteralPath $DevkitPro).Path
 $Bash = (Resolve-Path -LiteralPath $Bash).Path
