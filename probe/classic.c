@@ -10,7 +10,7 @@
 #include "setup.h"
 
 #define DIRECTORY "sdmc:/switch/KeyboardTaco"
-#define VERSION "0.4.2"
+#define VERSION "0.4.3"
 #define NS_PER_SECOND 1000000000ULL
 
 static BtdrvAddress k380_address;

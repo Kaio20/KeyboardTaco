@@ -27,6 +27,17 @@ namespace ams::mitm::uart {
         os::ThreadType g_log_thread;
         alignas(os::ThreadStackAlignment) u8 g_log_stack[0x4000];
         std::atomic<u64> g_keyboard_address{0};
+        std::atomic<bool> g_refresh_address{false};
+        u64 g_input_target = 0;
+
+        u64 CurrentInputAddress() {
+            const auto address = g_keyboard_address.load(std::memory_order_acquire);
+            if (address != g_input_target) {
+                g_input_target = address;
+                ResetK380InputChannel();
+            }
+            return address;
+        }
 
         u64 ReadKeyboardAddress() {
             FsFile file;
@@ -96,6 +107,9 @@ namespace ams::mitm::uart {
             LogPairing(address ? "Keyboard address loaded from SD" : "Keyboard address missing or invalid", -1, -1, -1, -1);
             while (true) {
                 g_log_event.Wait();
+                if (g_refresh_address.exchange(false, std::memory_order_acq_rel)) {
+                    g_keyboard_address.store(ReadKeyboardAddress(), std::memory_order_release);
+                }
                 os::SleepThread(TimeSpan::FromMilliSeconds(200));
                 LogLine line;
                 for (size_t i = 0; i < LogQueueCapacity && PopLine(line); ++i) {
@@ -123,6 +137,15 @@ namespace ams::mitm::uart {
                                          static_cast<unsigned long long>(counts.input_reports));
             QueueLine(line, n);
         }
+    }
+
+    u64 RefreshK380Address(u64 expected) {
+        const auto address = CurrentInputAddress();
+        if (expected && expected != address) {
+            g_refresh_address.store(true, std::memory_order_release);
+            g_log_event.Signal();
+        }
+        return address;
     }
 
     Result StartTraceLog() {
@@ -180,7 +203,7 @@ namespace ams::mitm::uart {
 
     Result UartPortService::Send(sf::Out<u64> out_size, const sf::InAutoSelectBuffer &data) {
         R_TRY(uartPortSessionSend(&m_port, data.GetPointer(), data.GetSize(), out_size.GetPointer()));
-        m_trace.SetTargetAddress(g_keyboard_address.load(std::memory_order_relaxed));
+        m_trace.SetTargetAddress(CurrentInputAddress());
         m_trace.Feed(false, data.GetPointer(), std::min<u64>(data.GetSize(), out_size.GetValue()), LogPairing, LogHidCounts);
         R_SUCCEED();
     }
@@ -191,7 +214,7 @@ namespace ams::mitm::uart {
 
     Result UartPortService::Receive(sf::Out<u64> out_size, const sf::OutAutoSelectBuffer &data) {
         R_TRY(uartPortSessionReceive(&m_port, data.GetPointer(), data.GetSize(), out_size.GetPointer()));
-        m_trace.SetTargetAddress(g_keyboard_address.load(std::memory_order_relaxed));
+        m_trace.SetTargetAddress(CurrentInputAddress());
         m_trace.Feed(true, data.GetPointer(), std::min<u64>(data.GetSize(), out_size.GetValue()),
                      LogPairing, LogHidCounts, ActiveK380Capture(), ActiveClassicScan());
         R_SUCCEED();

@@ -121,6 +121,37 @@ namespace {
         unknown.emplace_back(id, size);
     }
 
+    void TestTargetChange() {
+        k380::PairingTrace trace;
+        const k380::HidCapture capture{1, ReceiveKeyboardReport};
+        const auto request = L2cap(1, {0x02, 0x08, 0x04, 0, 0x13, 0, 0x40, 0});
+        const auto response = L2cap(1, {0x03, 0x08, 0x08, 0, 0x41, 0, 0x40, 0, 0, 0, 0, 0});
+        const auto report = L2cap(0x0040, {0xa1, 1, 0, 0, 0x04, 0, 0, 0, 0, 0});
+        const std::uint8_t first_link[]{0x04, 0x03, 0x0b, 0, 0x12, 0, 0x55, 0x44, 0x33, 0x22, 0x11, 0x02, 1, 0};
+        const std::uint8_t next_link[]{0x04, 0x03, 0x0b, 0, 0x34, 0, 0x56, 0x44, 0x33, 0x22, 0x11, 0x02, 1, 0};
+
+        captured.clear();
+        trace.SetTargetAddress(UINT64_C(0x021122334455));
+        trace.Feed(true, first_link, sizeof first_link, Record, RecordHid);
+        Acl(trace, false, request);
+        Acl(trace, true, response);
+        Acl(trace, true, report, 0x12, 2, capture);
+        assert(captured.size() == 1);
+
+        trace.SetTargetAddress(UINT64_C(0x021122334456));
+        Acl(trace, true, report, 0x12, 2, capture);
+        trace.Feed(true, first_link, sizeof first_link, Record, RecordHid);
+        Acl(trace, true, report, 0x12, 2, capture);
+        assert(captured.size() == 1);
+
+        trace.Feed(true, next_link, sizeof next_link, Record, RecordHid);
+        Acl(trace, false, request, 0x34);
+        Acl(trace, true, response, 0x34);
+        Acl(trace, true, report, 0x34, 2, capture);
+        assert(captured.size() == 2);
+        captured.clear();
+    }
+
     void TestKeyboardCapture() {
         k380::PairingTrace trace;
         trace.SetTargetAddress(UINT64_C(0x021122334455));
@@ -251,4 +282,5 @@ int main() {
     TestHidTrace();
     TestKeyboardCapture();
     TestInquiryTrace();
+    TestTargetChange();
 }

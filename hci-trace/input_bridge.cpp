@@ -86,6 +86,18 @@ namespace ams::mitm::uart {
         }
     }
 
+    void ResetK380InputChannel() {
+        g_channel_open = false;
+        g_dropped = 0;
+        ClearQueue();
+        Enqueue(K380_INPUT_RESET);
+    }
+
+    Result K380InputService::RefreshAddress(u64 expected, sf::Out<u64> address) {
+        address.SetValue(RefreshK380Address(expected));
+        R_SUCCEED();
+    }
+
     K380InputService::~K380InputService() {
         if (m_scan) {
             g_scanning = false;

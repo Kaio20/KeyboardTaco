@@ -59,7 +59,7 @@ KeyboardTacoClassic.elf: classic.o k380_text.o setup.o setup_ini.o $(SETUP_ASSET
 	$(CXX) $(filter %.o,$^) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) -lnx -o $@
 
 KeyboardTacoClassic.nacp: Makefile
-	$(NACPTOOL) --create "KeyboardTaco Classic" "TacoMD" "0.4.2" $@
+	$(NACPTOOL) --create "KeyboardTaco Classic" "TacoMD" "0.4.3" $@
 
 KeyboardTacoClassic.nro: KeyboardTacoClassic.elf KeyboardTacoClassic.nacp $(CLASSIC_ICON)
 	$(ELF2NRO) $< $@ --nacp=KeyboardTacoClassic.nacp --icon=$(CLASSIC_ICON)

@@ -13,8 +13,17 @@ If the port is unavailable or busy, keep the app usable with its usual controlle
 
 ## Decode and route the reports
 
+An application that embeds first-time pairing can save the selected address in
+`address.txt` and call `K380_INPUT_REFRESH_ADDRESS` with that address as a
+48-bit value in a `u64`. The output is the currently loaded address. Retry
+briefly until it matches before requesting a bond or opening its HID link.
+The module reloads the file on its filesystem thread and resets capture when
+the target changes. A zero input queries the currently loaded address without
+requesting a reload. Older modules support capture of the address loaded at boot.
+
 - Validate `report_size` against the frame capacity and `k380InputReportSize(report[0])` before decoding a `K380_INPUT_REPORT` frame.
 - Report `0x01` has the ID, modifier byte, reserved byte and six HID keyboard usage slots. Compare consecutive states to emit key-down and key-up events. Treat rollover as a loss of state so modifiers and keys cannot get stuck. Apply your existing key-repeat timing and layout at the app layer. The [C++ HID decoder](include/keyboard_taco.hpp) can decode the eight keyboard bytes following the ID. [The sample text decoder](src/k380_text.cpp) shows a German QWERTZ preview.
+- Apps using German QWERTZ can call `k380KeyText(usage, modifiers, caps)` from the [text decoder API](include/keyboard_taco/k380_text.h). It returns printable UTF-8 or an empty string. Handle editing keys in your app.
 - Report `0x02` carries consumer keys. Route these to your app's media shortcuts if supported. Reports `0x03` and `0x04` are device status and system controls. Keep these out of the text stream.
 - `K380_INPUT_UNKNOWN_REPORT` contains the ID and the original size only. Use it for diagnostics. Keep raw keystrokes and entered text out of logs.
 - Keep each input source's held-key state separate. This lets you reset the Bluetooth source without cancelling a key still held on another keyboard. Send decoded text and editing actions to the focused control only.

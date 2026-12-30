@@ -62,7 +62,7 @@ Keep the Windows pairing on its current numbered slot. Pick a different slot for
 
 ## Install from Windows
 
-1. Shut down the Switch and mount its SD card on the PC. Extract `KeyboardTaco-v0.4.2.zip`. Open PowerShell in the extracted folder. If Windows blocks the downloaded script, verify the ZIP against `SHA256SUMS.txt` and run `Unblock-File -LiteralPath .\Install-KeyboardTaco.ps1`.
+1. Shut down the Switch and mount its SD card on the PC. Extract `KeyboardTaco-v0.4.3.zip`. Open PowerShell in the extracted folder. If Windows blocks the downloaded script, verify the ZIP against `SHA256SUMS.txt` and run `Unblock-File -LiteralPath .\Install-KeyboardTaco.ps1`.
 2. Replace the example drive and address and run the installer. Add `-WhatIf` to validate the prerequisites and preview the changes.
 
    ```powershell
@@ -93,14 +93,14 @@ To disable the module, shut down the Switch and remove `kip1=switch/KeyboardTaco
 
 Prepare the dependencies once, then disconnect from the network and build from local files:
 
-- Keep `KeyboardTaco-source-v0.4.2.zip` and `KeyboardTaco-offline-sources-v0.4.2.zip`. The first archive contains KeyboardTaco's source and build script. The second contains pristine Atmosphere 1.12.2 and libnx source archives and the historical UART sources required by the port. [Atmosphere source](https://github.com/Atmosphere-NX/Atmosphere/tree/1.12.2), [pinned libnx source](https://github.com/switchbrew/libnx/tree/b156b4774fb2df7b93402169509266da7547fc4c), [UART source](https://git.niklascfw.de/OmniNX/Atmosphere/tree/c9dd93687bbc2838150c0d965d8ada3c5cfea0c1/stratosphere/ams_mitm/source/uart_mitm)
+- Keep `KeyboardTaco-source-v0.4.3.zip` and `KeyboardTaco-offline-sources-v0.4.3.zip`. The first archive contains KeyboardTaco's source and build script. The second contains pristine Atmosphere 1.12.2 and libnx source archives and the historical UART sources required by the port. [Atmosphere source](https://github.com/Atmosphere-NX/Atmosphere/tree/1.12.2), [pinned libnx source](https://github.com/switchbrew/libnx/tree/b156b4774fb2df7b93402169509266da7547fc4c), [UART source](https://git.niklascfw.de/OmniNX/Atmosphere/tree/c9dd93687bbc2838150c0d965d8ada3c5cfea0c1/stratosphere/ams_mitm/source/uart_mitm)
 - Install devkitPro's Windows MSYS2 environment with GNU Make, Python 3, `switch-dev`, `switch-glm` and `switch-libjpeg-turbo`. The NRO was built with **libnx 4.12.0**. Keep this libnx installation locally and pass its directory with `-ClassicLibnx` if it is separate. The script builds the older, pinned libnx revision for the KIP in an isolated workspace. [devkitPro setup](https://devkitpro.org/wiki/Getting_Started)
 - Use a project and toolchain path without spaces, as required by the upstream Makefiles. The toolchain is installed separately.
 
 Run from the project source directory. Use `-DevkitPro` and `-Bash` if your installation uses a different path.
 
 ```powershell
-.\Build-Offline.ps1 -SourceBundle 'C:\Downloads\KeyboardTaco-offline-sources-v0.4.2.zip'
+.\Build-Offline.ps1 -SourceBundle 'C:\Downloads\KeyboardTaco-offline-sources-v0.4.3.zip'
 ```
 
 Both binaries are written to `build/release/payload/`. To install your local build, run the installer from the source directory with `-PayloadDirectory .\build\release\payload`. The build script executes against local files and does not fetch dependencies.

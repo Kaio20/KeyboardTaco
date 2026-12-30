@@ -16,7 +16,15 @@ class PairingTrace {
 public:
     using Log = void (*)(const char *event, int status, int io, int oob, int auth);
 
-    void SetTargetAddress(std::uint64_t address) { target_address = address; }
+    void SetTargetAddress(std::uint64_t address) {
+        if (target_address == address) return;
+        target_address = address;
+        connection_handle = -1;
+        inquiry_saw_target = false;
+        incoming.target_acl = false;
+        outgoing.target_acl = false;
+        hid = {};
+    }
 
     void Feed(bool from_controller, const void *input, std::size_t size, Log log,
               HidLog hid_log = nullptr, HidCapture capture = {}, ScanResult scan = nullptr) {

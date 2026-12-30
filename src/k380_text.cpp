@@ -148,47 +148,68 @@ void NameKeyboardKey(K380TextInput &input, std::uint8_t usage) {
     else std::snprintf(input.last_key, sizeof(input.last_key), "HID key 0x%02X", static_cast<unsigned>(usage));
 }
 
-void TypeAltGr(K380TextInput &input, std::uint8_t usage) {
+const char *AltGrText(std::uint8_t usage) {
     switch (usage) {
-        case 0x08: Insert(input, "€"); break;
-        case 0x10: Insert(input, "µ"); break;
-        case 0x14: Insert(input, "@"); break;
-        case 0x24: Insert(input, "{"); break;
-        case 0x25: Insert(input, "["); break;
-        case 0x26: Insert(input, "]"); break;
-        case 0x27: Insert(input, "}"); break;
-        case 0x2d: Insert(input, "\\"); break;
-        case 0x30: Insert(input, "~"); break;
-        case 0x64: Insert(input, "|"); break;
-        default: break;
+        case 0x08: return "€";
+        case 0x10: return "µ";
+        case 0x14: return "@";
+        case 0x24: return "{";
+        case 0x25: return "[";
+        case 0x26: return "]";
+        case 0x27: return "}";
+        case 0x2d: return "\\";
+        case 0x30: return "~";
+        case 0x64: return "|";
+        default: return "";
+    }
+}
+
+const char *KeyText(std::uint8_t usage, std::uint8_t modifiers, bool caps) {
+    const bool shifted = (modifiers & 0x22) != 0;
+    const bool upper = shifted != caps;
+    if ((modifiers & 0x9d) != 0) return "";
+    if ((modifiers & 0x40) != 0) return AltGrText(usage);
+    if (usage >= 0x04 && usage <= 0x1d) {
+        static constexpr auto letters = [] {
+            std::array<std::array<char, 2>, 26> lowercase{}, uppercase{};
+            for (std::size_t i = 0; i < lowercase.size(); ++i) {
+                lowercase[i][0] = Letters[i];
+                uppercase[i][0] = static_cast<char>(Letters[i] - 'a' + 'A');
+            }
+            return std::array{lowercase, uppercase};
+        }();
+        return letters[upper][usage - 0x04].data();
+    }
+    if (usage >= 0x1e && usage <= 0x27) {
+        constexpr const char *Digits[]{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
+        constexpr const char *Symbols[]{"!", "\"", "§", "$", "%", "&", "/", "(", ")", "="};
+        return (shifted ? Symbols : Digits)[usage - 0x1e];
+    }
+    switch (usage) {
+        case 0x2c: return " ";
+        case 0x2d: return shifted ? "?" : "ß";
+        case 0x2e: return shifted ? "`" : "´";
+        case 0x2f: return upper ? "Ü" : "ü";
+        case 0x30: return shifted ? "*" : "+";
+        case 0x31: case 0x32: return shifted ? "'" : "#";
+        case 0x33: return upper ? "Ö" : "ö";
+        case 0x34: return upper ? "Ä" : "ä";
+        case 0x35: return shifted ? "°" : "^";
+        case 0x36: return shifted ? ";" : ",";
+        case 0x37: return shifted ? ":" : ".";
+        case 0x38: return shifted ? "_" : "-";
+        case 0x64: return shifted ? ">" : "<";
+        default: return "";
     }
 }
 
 void TypeKey(K380TextInput &input, keyboard_taco::KeyEvent key) {
-    const bool shifted = (key.modifiers & 0x22) != 0;
-    const bool upper = shifted != input.caps;
-    const auto usage = key.usage;
-    if ((key.modifiers & 0x9d) != 0) return;
-    if ((key.modifiers & 0x40) != 0) {
-        TypeAltGr(input, usage);
+    if (const char *text = KeyText(key.usage, key.modifiers, input.caps); *text) {
+        Insert(input, text);
         return;
     }
-    if (usage >= 0x04 && usage <= 0x1d) {
-        char ch = Letters[usage - 0x04];
-        if (upper) {
-            ch = static_cast<char>(ch - 'a' + 'A');
-        }
-        Insert(input, std::string_view(&ch, 1));
-        return;
-    }
-    if (usage >= 0x1e && usage <= 0x27) {
-        constexpr std::string_view Digits[]{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
-        constexpr std::string_view Symbols[]{"!", "\"", "§", "$", "%", "&", "/", "(", ")", "="};
-        Insert(input, (shifted ? Symbols : Digits)[usage - 0x1e]);
-        return;
-    }
-
-    switch (usage) {
+    if ((key.modifiers & 0xdd) != 0) return;
+    switch (key.usage) {
         case 0x28:
             if (std::count(input.preview.begin(), input.preview.end(), '\n') < 3) {
                 Insert(input, "\n");
@@ -201,18 +222,6 @@ void TypeKey(K380TextInput &input, keyboard_taco::KeyEvent key) {
             break;
         }
         case 0x2b: Insert(input, "    "); break;
-        case 0x2c: Insert(input, " "); break;
-        case 0x2d: Insert(input, shifted ? "?" : "ß"); break;
-        case 0x2e: Insert(input, shifted ? "`" : "´"); break;
-        case 0x2f: Insert(input, upper ? "Ü" : "ü"); break;
-        case 0x30: Insert(input, shifted ? "*" : "+"); break;
-        case 0x31: case 0x32: Insert(input, shifted ? "'" : "#"); break;
-        case 0x33: Insert(input, upper ? "Ö" : "ö"); break;
-        case 0x34: Insert(input, upper ? "Ä" : "ä"); break;
-        case 0x35: Insert(input, shifted ? "°" : "^"); break;
-        case 0x36: Insert(input, shifted ? ";" : ","); break;
-        case 0x37: Insert(input, shifted ? ":" : "."); break;
-        case 0x38: Insert(input, shifted ? "_" : "-"); break;
         case 0x39: input.caps = !input.caps; break;
         case 0x49: input.overwrite = !input.overwrite; break;
         case 0x4a: input.cursor = LineStart(input.preview, input.cursor); break;
@@ -224,7 +233,6 @@ void TypeKey(K380TextInput &input, keyboard_taco::KeyEvent key) {
         case 0x50: input.cursor = Previous(input.preview, input.cursor); break;
         case 0x51: MoveLine(input, true); break;
         case 0x52: MoveLine(input, false); break;
-        case 0x64: Insert(input, shifted ? ">" : "<"); break;
         default: break;
     }
 }
@@ -254,6 +262,10 @@ void ReportConsumerKeys(K380TextInput &input, const std::uint8_t *report) {
 
 K380TextInput *k380TextCreate(void) {
     return new (std::nothrow) K380TextInput;
+}
+
+const char *k380KeyText(std::uint8_t usage, std::uint8_t modifiers, bool caps) {
+    return KeyText(usage, modifiers, caps);
 }
 
 void k380TextDestroy(K380TextInput *input) {
