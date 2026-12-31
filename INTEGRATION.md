@@ -1,10 +1,10 @@
 # Integrate KeyboardTaco input into Switch homebrew
 
-The HCI module publishes one local named port, `ktaco:in`. Users install the module, set the K380 Bluetooth address and pair the keyboard in KeyboardTaco Classic. Once paired, another foreground app can read reports directly from the module. Use the public [IPC header](include/keyboard_taco/k380_input.h) for the command IDs, versions and packet layouts.
+The HCI module publishes `ktaco:in` as a named port. HCI v8 also registers the same protocol as a Service Manager service for Home Menu forwarders. Users install the module, set the K380 Bluetooth address and pair the keyboard in KeyboardTaco Classic or an app with its own pairing UI. Once paired, a foreground app can read reports from the module. Use the public [IPC header](include/keyboard_taco/k380_input.h) for the command IDs, versions and packet layouts.
 
 ## Session lifecycle
 
-1. When your app gains focus and needs keyboard input, call `svcConnectToNamedPort` with `K380_INPUT_SERVICE`, then wrap the handle with `serviceCreate`.
+1. When your app gains focus and needs keyboard input, check for `K380_INPUT_SERVICE` with Atmosphère's nonblocking SM command 65100. If registered, open it with `smGetService`. The forwarder's service access list must allow `ktaco:in`. For modules that only publish a named port, call `svcConnectToNamedPort` and wrap the handle with `serviceCreate`. A forwarder that reaches its IPC session limit on the named port needs the updated module.
 2. Send `K380_INPUT_START_EXTENDED` with a `u32` output and check that it returns `K380_INPUT_EXTENDED_VERSION` (2). This mode exposes keyboard, consumer, device-status and system reports. For older modules, you can retry with `K380_INPUT_START` (1) for keyboard reports. `K380_INPUT_START_DIAGNOSTIC` (3) also exposes unknown-report metadata for a diagnostics screen.
 3. During each foreground update, drain a bounded number of `K380_INPUT_READ` replies until `K380_INPUT_EMPTY`. The output is one 16-byte `K380InputFrame`. Both `channel_open` and `dropped` can carry information on an empty frame.
 4. Release all keys held by this input source on `K380_INPUT_RESET`, a nonzero `dropped` count, an HID channel closure or an IPC failure. Close the session when the app loses focus or exits. When focus returns, open a fresh session and let the next valid report establish its input state. The module serves one capture client at a time.

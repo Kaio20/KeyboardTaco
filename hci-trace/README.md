@@ -2,7 +2,7 @@
 
 This diagnostic observes the Bluetooth Classic link between a Switch on Horizon 21.1.0 and the K380 configured in `/switch/KeyboardTaco/address.txt`. It records the pairing capabilities, prompts, and statuses seen at the Bluetooth driver's UART. It tracks the K380's L2CAP HID Interrupt channel and counts input reports before Horizon processes them as keyboard events. Only the occurrence of a passkey notification is logged. The log omits passkeys, link keys, and HID report contents.
 
-The logger appends to `/atmosphere/k380-pairing.log`. Each line starts with a system tick. `-1` indicates a field that does not apply to the pairing event. The v7 heading is followed by markers for service registration and attachment to the Bluetooth driver's UART session. Classic inquiry commands, completion, and replies from the target K380 are recorded. Startup events are queued until the SD filesystem is ready. The log stops growing at 256 KiB.
+The logger appends to `/atmosphere/k380-pairing.log`. Each line starts with a system tick. `-1` indicates a field that does not apply to the pairing event. The v8 heading is followed by separate registration results for the Service Manager service and named port, plus markers for attachment to the Bluetooth driver's UART session. Classic inquiry commands, completion, and replies from the target K380 are recorded. Startup events are queued until the SD filesystem is ready. The log stops growing at 256 KiB.
 
 ## Read a test
 

@@ -94,6 +94,7 @@ namespace ams::mitm::uart {
     }
 
     Result K380InputService::RefreshAddress(u64 expected, sf::Out<u64> address) {
+        R_UNLESS(!expected || !InUseByAnotherClient(), svc::ResultOutOfSessions());
         address.SetValue(RefreshK380Address(expected));
         R_SUCCEED();
     }
@@ -111,7 +112,13 @@ namespace ams::mitm::uart {
         }
     }
 
-    void K380InputService::Begin(u32 version) {
+    bool K380InputService::InUseByAnotherClient() const {
+        return (g_session != 0 && g_session != m_session) || (g_scanning && !m_scan);
+    }
+
+    Result K380InputService::Begin(u32 version, sf::Out<u32> out) {
+        R_UNLESS(!InUseByAnotherClient(), svc::ResultOutOfSessions());
+
         ++g_issued_sessions;
         if (g_issued_sessions == 0) {
             ++g_issued_sessions;
@@ -120,24 +127,20 @@ namespace ams::mitm::uart {
         g_version = version;
         g_dropped = 0;
         ClearQueue();
+        out.SetValue(version);
+        R_SUCCEED();
     }
 
     Result K380InputService::Start(sf::Out<u32> version) {
-        Begin(K380_INPUT_VERSION);
-        version.SetValue(K380_INPUT_VERSION);
-        R_SUCCEED();
+        R_RETURN(Begin(K380_INPUT_VERSION, version));
     }
 
     Result K380InputService::StartExtended(sf::Out<u32> version) {
-        Begin(K380_INPUT_EXTENDED_VERSION);
-        version.SetValue(K380_INPUT_EXTENDED_VERSION);
-        R_SUCCEED();
+        R_RETURN(Begin(K380_INPUT_EXTENDED_VERSION, version));
     }
 
     Result K380InputService::StartDiagnostic(sf::Out<u32> version) {
-        Begin(K380_INPUT_DIAGNOSTIC_VERSION);
-        version.SetValue(K380_INPUT_DIAGNOSTIC_VERSION);
-        R_SUCCEED();
+        R_RETURN(Begin(K380_INPUT_DIAGNOSTIC_VERSION, version));
     }
 
     Result K380InputService::Read(sf::Out<K380InputFrame> out) {
@@ -158,6 +161,7 @@ namespace ams::mitm::uart {
     }
 
     Result K380InputService::BeginScan() {
+        R_UNLESS(!InUseByAnotherClient(), svc::ResultOutOfSessions());
         g_scan_count = 0;
         g_scanning = m_scan = true;
         R_SUCCEED();

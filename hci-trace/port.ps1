@@ -58,10 +58,10 @@ if ([regex]::Matches($service, $oldPortState).Count -ne 1) {
 
 $module = Get-Content -LiteralPath (Join-Path $upstreamRoot 'uartmitm_module.cpp') -Raw
 $module = $module.Replace('#include "uart_mitm_logger.hpp"', '#include "input_bridge.hpp"')
-$module = $module.Replace('            PortIndex_Mitm,', "            PortIndex_Mitm,`n            PortIndex_K380Input,")
+$module = $module.Replace('            PortIndex_Mitm,', "            PortIndex_Mitm,`n            PortIndex_K380Input,`n            PortIndex_K380NamedPort,")
 $module = $module.Replace('ServerManager<MaxServers, ServerOptions, MaxSessions>', 'ServerManager<PortIndex_Count, ServerOptions, MaxSessions>')
 $module = $module.Replace('        constexpr size_t MaxServers = 1;', '')
-$module = $module.Replace('            /* Acknowledge the mitm session. */', "            if (port_index == PortIndex_K380Input) {`n                R_RETURN(this->AcceptImpl(server, sf::CreateSharedObjectEmplaced<IK380InputService, K380InputService>()));`n            }`n`n            /* Acknowledge the mitm session. */")
+$module = $module.Replace('            /* Acknowledge the mitm session. */', "            if (port_index == PortIndex_K380Input || port_index == PortIndex_K380NamedPort) {`n                R_RETURN(this->AcceptImpl(server, sf::CreateSharedObjectEmplaced<IK380InputService, K380InputService>()));`n            }`n`n            /* Acknowledge the mitm session. */")
 $module = $module.Replace('static constexpr size_t MaxDomains = 0;', 'static constexpr size_t MaxDomains = 4;')
 $module = $module.Replace('static constexpr size_t MaxDomainObjects = 0;', "static constexpr size_t MaxDomainObjects = 24;`n            static constexpr bool CanDeferInvokeRequest = false;`n            static constexpr bool CanManageMitmServers = true;")
 $module = $module.Replace('        ServerManager g_server_manager;', "        ServerManager g_server_manager;`n        Result g_uart_declaration;")
@@ -87,7 +87,7 @@ $module = $module.Substring(0, $start) + @'
             }
             return;
         }
-        LogPairing("=== KeyboardTaco HCI v7 ===", -1, -1, -1, -1);
+        LogPairing("=== KeyboardTaco HCI v8 ===", -1, -1, -1, -1);
         LogPairing("Early UART declaration", g_uart_declaration.GetValue(), -1, -1, -1);
 
         const auto result = g_server_manager.RegisterMitmServer<UartMitmService>(PortIndex_Mitm, UartMitmServiceName);
@@ -99,12 +99,17 @@ $module = $module.Substring(0, $start) + @'
             return;
         }
         LogPairing("UART registration complete", -1, -1, -1, -1);
-        os::NativeHandle input_port;
-        const auto input_result = svc::ManageNamedPort(std::addressof(input_port), K380_INPUT_SERVICE, 1);
-        if (R_SUCCEEDED(input_result)) {
-            g_server_manager.RegisterServer(PortIndex_K380Input, input_port);
+        // SM opens the session on behalf of applications with limited session quotas.
+        const auto service_result = g_server_manager.RegisterServer(
+            PortIndex_K380Input, sm::ServiceName::Encode(K380_INPUT_SERVICE), 1);
+        LogPairing("K380 input SM service registration", service_result.GetValue(), -1, -1, -1);
+
+        os::NativeHandle named_port;
+        const auto port_result = svc::ManageNamedPort(std::addressof(named_port), K380_INPUT_SERVICE, 1);
+        if (R_SUCCEEDED(port_result)) {
+            g_server_manager.RegisterServer(PortIndex_K380NamedPort, named_port);
         }
-        LogPairing("K380 input service registration", input_result.GetValue(), -1, -1, -1);
+        LogPairing("K380 input named port registration", port_result.GetValue(), -1, -1, -1);
         g_server_manager.LoopProcess();
     }
 }

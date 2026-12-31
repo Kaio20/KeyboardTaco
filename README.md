@@ -4,6 +4,8 @@
 
 KeyboardTaco Classic connects a bluetooth keyboard (tested here with Logitech K380 (model **Y-R0056**, Bluetooth Classic)) directly to a Nintendo Switch. It shows live text, key names and HID usage codes inside the app. The interface is English and the text preview uses the German QWERTZ layout (as this is my Model). This is a vibecoded app just fyi!
 
+[Switch welcome screen and setup guide](#set-up-from-the-switch)
+
 ## Requirements
 
 - A Switch already running Hekate with an Atmosphere emuMMC boot entry in `bootloader/hekate_ipl.ini`.
@@ -56,9 +58,11 @@ Keep the Windows pairing on its current numbered slot. Pick a different slot for
 
 1. Extract the release ZIP and copy `payload/KeyboardTacoClassic.nro` to `/switch/KeyboardTaco/` on the SD card. The NRO includes the HCI module.
 2. If the card already has MissionControl 0.16.2, launch KeyboardTaco Classic in emuMMC. Otherwise, extract the official MissionControl 0.16.2 ZIP into `/switch/KeyboardTaco/missioncontrol/`, so its `atmosphere/` and `config/` folders are inside that directory. Setup can install verified files from this local copy. Use the Windows installer to update or replace a conflicting MissionControl installation.
-3. The first launch opens **KeyboardTaco setup** when the address or HCI service is missing. **L** opens the same screen later. Press **Y** to type and save the K380 address with the on-screen keyboard.
-4. Verify the Hekate profile shown and press **A** to install pending files. Setup chooses **Atmosphere emuMMC** when it is eligible, or the only eligible entry with `emummcforce=1`. If the choice is ambiguous, use the Windows installer with `-Profile`.
+3. The first launch opens the **KeyboardTaco setup** welcome screen when the address or HCI service is missing. Press **L** from the main menu to reopen it. Select **[Y] Enter or change the keyboard address** to save the K380 address with the on-screen keyboard.
+4. Verify the Hekate profile shown and select **[A] Install setup files** when it appears. Setup chooses **Atmosphere emuMMC** when it is eligible, or the only eligible entry with `emummcforce=1`. If the choice is ambiguous, use the Windows installer with `-Profile`.
 5. If setup asks you to restart, restart your console. If Hekate opens, select the profile shown in setup. Hekate loads the KIP at boot. When **L** shows **Installed and running**, you can start using the keyboard. Setup backs up any replaced files to `/KeyboardTaco-backups/`.
+
+Press **B** to return to the main menu, then follow [Pair and test](#pair-and-test).
 
 ## Install from Windows
 

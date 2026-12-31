@@ -27,7 +27,8 @@ namespace ams::mitm::uart {
         private:
             u64 m_session = 0;
             bool m_scan = false;
-            void Begin(u32 version);
+            bool InUseByAnotherClient() const;
+            Result Begin(u32 version, sf::Out<u32> out);
         public:
             ~K380InputService();
             Result Start(sf::Out<u32> version);
